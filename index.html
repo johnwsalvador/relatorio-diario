@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Relatório Diário de Campo</title>
+<meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- PWA / iOS -->
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Relatório">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#120d0b" media="(prefers-color-scheme: dark)">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23ff4a1c'/%3E%3Cpath d='M14 44a18 18 0 1 1 36 0' fill='none' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3Cpath d='M32 44l9-12' stroke='%23fff' stroke-width='5' stroke-linecap='round'/%3E%3C/svg%3E">
+<!-- No GitHub Pages: manifest.json, sw.js e os ícones ficam na mesma pasta deste index.html -->
+<link rel="manifest" id="manifest-link" href="manifest.json">
+<link rel="apple-touch-icon" id="touch-icon" href="icon-180.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Sofia+Sans+Condensed:wght@700;800&display=swap" rel="stylesheet">
+<script src="https://cdn.tailwindcss.com/3.4.16"></script>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#120d0b);--ink:light-dark(#121110,#f5efe9);--mut:light-dark(#6b6660,#a69d95);--card:light-dark(#f3f2f0,#1e1714);--line:light-dark(#dedad5,#3a2f2a);--acc:#ff4a1c;--acc-ink:#ffffff;--ok:light-dark(#0f7a3d,#5fd18f)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){--acc:#ff5a2e}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+/* Dynamic Type: -apple-system-body herda o tamanho de texto escolhido no iOS; todos os tamanhos abaixo são em rem */
+html{font:-apple-system-body;font-size:clamp(16px,1rem,22px);scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Instrument Sans",-apple-system,system-ui,sans-serif;line-height:1.5;overflow-x:clip;min-height:100dvh}
+.disp{font-family:"Sofia Sans Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.02;letter-spacing:-.01em}
+input,select,textarea,button{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<style>
+#boot{padding:calc(env(safe-area-inset-top) + 32px) 20px;max-width:36rem;margin:auto}
+.fld{width:100%;background:var(--card);border:1.5px solid var(--line);border-radius:14px;padding:.75rem .9rem;font-size:max(16px,1rem);min-height:48px}
+.fld:focus{border-color:var(--acc);outline:none}
+.fld:disabled{opacity:.45}
+.fld[aria-invalid=true]{border-color:#d92d20}
+.lbl{display:block;font-size:.8125rem;font-weight:600;color:var(--mut);margin-bottom:.35rem}
+.btn{display:flex;align-items:center;justify-content:center;gap:.5rem;min-height:48px;border-radius:14px;padding:.7rem 1rem;font-weight:600;border:1.5px solid var(--line);background:var(--card);width:100%;text-align:center}
+.btn-p{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.btn-d{color:#d92d20;border-color:currentColor;background:transparent}
+.btn:disabled{opacity:.5}
+.chip{font-size:.75rem;font-weight:700;padding:.15rem .5rem;border-radius:99px;background:var(--ink);color:var(--bg)}
+.tabbar{padding-bottom:env(safe-area-inset-bottom)}
+.safe-top{padding-top:calc(env(safe-area-inset-top) + 12px)}
+.sec{background:var(--card);border-radius:18px;padding:1rem}
+table.prev{width:100%;border-collapse:collapse;font-size:.8125rem}
+table.prev th{text-align:left;color:var(--mut);font-weight:600;border-bottom:1.5px solid var(--line);padding:.4rem .5rem;white-space:nowrap}
+table.prev td{border-bottom:1px solid var(--line);padding:.4rem .5rem;vertical-align:top}
+table.prev td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.scroll{overflow-x:auto}
+.clamp1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+</style>
+<div id="root"><div id="boot"><p class="disp" style="font-size:2.2rem">Relatório Diário de Campo</p><p id="boot-msg" style="color:var(--mut)">Carregando…</p></div></div>
+
+<!-- Código do app em TypeScript + JSX. É compilado no próprio navegador pelo Babel (presets typescript + react). -->
+<script type="text/plain" id="app-src">
+const { useState, useEffect, useMemo, useRef } = React;
+
+/* ===================== Tipos e constantes ===================== */
+type Status = 'TRABALHADO' | 'FERIADO' | 'FÉRIAS' | 'NÃO TRABALHOU';
+const STATUS: Status[] = ['TRABALHADO', 'FERIADO', 'FÉRIAS', 'NÃO TRABALHOU'];
+
+interface Registro {
+  dia: string;            // ISO yyyy-mm-dd (uma linha por dia)
+  kmIni: number | null;
+  kmFim: number | null;
+  horaIni: string;        // HH:MM
+  horaFim: string;        // HH:MM
+  locais: string;
+  status: Status;
+  atualizado: number;     // carimbo de quando foi salvo
+}
+interface Config { email: string; ultimoBackup: number | null }
+interface Db { versao: 1; registros: Registro[]; config: Config }
+
+const CHAVE = 'relatorio-diario-v1';
+const CABECALHO = ['Dia', 'KM Inicial', 'KM Final', 'KM Total', 'Horário Início', 'Horário Término', 'Tempo Trabalhado', 'Locais Resumidos'];
+const MESES = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+const SEMANA = ['dom','seg','ter','qua','qui','sex','sáb'];
+const nf = new Intl.NumberFormat('pt-BR', { maximumFractionDigits: 1 });
+
+/* ===================== Persistência (localStorage) ===================== */
+function regValido(r: any): boolean {
+  return r && typeof r.dia === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.dia) && STATUS.includes(r.status);
+}
+function normalizar(r: any): Registro {
+  const num = (v: any) => (typeof v === 'number' && isFinite(v) ? v : null);
+  return {
+    dia: r.dia, status: r.status,
+    kmIni: num(r.kmIni), kmFim: num(r.kmFim),
+    horaIni: typeof r.horaIni === 'string' ? r.horaIni : '',
+    horaFim: typeof r.horaFim === 'string' ? r.horaFim : '',
+    locais: typeof r.locais === 'string' ? r.locais : '',
+    atualizado: typeof r.atualizado === 'number' ? r.atualizado : Date.now(),
+  };
+}
+function carregar(): Db {
+  try {
+    const raw = localStorage.getItem(CHAVE);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (Array.isArray(d.registros)) {
+        return { versao: 1, registros: d.registros.filter(regValido).map(normalizar),
+          config: { email: d.config?.email || '', ultimoBackup: d.config?.ultimoBackup ?? null } };
+      }
+    }
+  } catch (e) {}
+  return { versao: 1, registros: [], config: { email: '', ultimoBackup: null } };
+}
+function gravar(d: Db): boolean {
+  try { localStorage.setItem(CHAVE, JSON.stringify(d)); return true; } catch (e) { return false; }
+}
+
+/* ===================== Cálculos ===================== */
+/** Data local de hoje em ISO (não usa toISOString, que converte para UTC). */
+function hojeISO(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+function dataLocal(iso: string): Date { const [y, m, d] = iso.split('-').map(Number); return new Date(y, m - 1, d); }
+function fmtDia(iso: string): string { const d = dataLocal(iso); return `${SEMANA[d.getDay()]}, ${String(d.getDate()).padStart(2,'0')}/${String(d.getMonth()+1).padStart(2,'0')}`; }
+function rotuloMes(chave: string): string { const [y, m] = chave.split('-').map(Number); return `${MESES[m - 1]}/${y}`; }
+
+/**
+ * Converte o texto digitado em número de KM aceitando os dois separadores.
+ *  "26.804" / "26.804,5" → ponto como milhar (padrão BR do hodômetro) → 26804 / 26804,5
+ *  "143,5" ou "143.5"     → separador decimal → 143,5
+ */
+function parseKm(txt: string): number | null {
+  let s = (txt || '').trim().replace(/\s/g, '');
+  if (!s) return null;
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(s)) s = s.replace(/\./g, '').replace(',', '.');
+  else if (/^\d{1,3}(,\d{3})+(\.\d+)?$/.test(s) && s.includes('.')) s = s.replace(/,/g, '');
+  else s = s.replace(',', '.');
+  if (!/^\d+(\.\d+)?$/.test(s)) return null;
+  const n = Number(s);
+  return isFinite(n) ? n : null;
+}
+
+/**
+ * Minutos entre dois horários HH:MM.
+ * Se o término for menor que o início, considera que o trabalho virou a meia-noite (+24h).
+ * Ex.: 06:47 → 13:20 = (13*60+20) − (6*60+47) = 800 − 407 = 393 min.
+ */
+function minutosEntre(ini: string, fim: string): number | null {
+  if (!/^\d{2}:\d{2}$/.test(ini) || !/^\d{2}:\d{2}$/.test(fim)) return null;
+  const [h1, m1] = ini.split(':').map(Number);
+  const [h2, m2] = fim.split(':').map(Number);
+  let m = (h2 * 60 + m2) - (h1 * 60 + m1);
+  if (m < 0) m += 24 * 60;
+  return m;
+}
+/** 393 → "6h33min" (formato da planilha original). */
+function fmtTempo(min: number | null): string {
+  if (min == null) return '–';
+  return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, '0')}min`;
+}
+function kmTotal(r: Registro): number | null {
+  return r.status === 'TRABALHADO' && r.kmIni != null && r.kmFim != null ? Math.round((r.kmFim - r.kmIni) * 10) / 10 : null;
+}
+function tempoReg(r: Registro): number | null { return r.status === 'TRABALHADO' ? minutosEntre(r.horaIni, r.horaFim) : null; }
+function semAcento(s: string) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase(); }
+
+/** Último KM Final salvo antes (ou no) dia informado — usado para pré-preencher o KM Inicial. */
+function ultimoKmFim(regs: Registro[], antesDe: string): number | null {
+  const c = regs.filter(r => r.kmFim != null && r.dia < antesDe).sort((a, b) => b.dia.localeCompare(a.dia));
+  return c.length ? c[0].kmFim : null;
+}
+function ordenar(regs: Registro[]) { return [...regs].sort((a, b) => a.dia.localeCompare(b.dia)); }
+
+/* ===================== Exportação ===================== */
+function linhaPlanilha(r: Registro): (string | number)[] {
+  if (r.status !== 'TRABALHADO') return [r.dia, '–', '–', '–', '–', '–', '–', r.locais || r.status];
+  return [r.dia, r.kmIni ?? '–', r.kmFim ?? '–', kmTotal(r) ?? '–', r.horaIni || '–', r.horaFim || '–', fmtTempo(tempoReg(r)), r.locais];
+}
+function nomeAba(chave: string) { const [y, m] = chave.split('-'); return `Relatório Diario ${m}-${y}`; }
+function nomeArquivo(chaves: string[], ext: string) {
+  if (chaves.length === 1) { const [y, m] = chaves[0].split('-'); return `Relatorio diario ${m}-${y.slice(2)}.${ext}`; }
+  return `Relatorio diario completo.${ext}`;
+}
+
+/**
+ * Gera um .xlsx real com SheetJS: uma aba por mês, cabeçalho idêntico à planilha original.
+ * KM ficam como NÚMERO com formato "#,##0" — no Excel/Sheets em pt-BR aparecem como 26.804
+ * e continuam somáveis. Datas vão como texto yyyy-mm-dd, como pedido.
+ */
+function gerarXlsx(regs: Registro[], chaves: string[]): Blob {
+  const XLSX = (window as any).XLSX;
+  if (!XLSX) throw new Error('Biblioteca de planilhas não carregou. Conecte-se à internet e tente de novo.');
+  const wb = XLSX.utils.book_new();
+  for (const ch of chaves) {
+    const linhas = ordenar(regs.filter(r => r.dia.startsWith(ch))).map(linhaPlanilha);
+    const ws = XLSX.utils.aoa_to_sheet([CABECALHO, ...linhas]);
+    // aplica o formato de milhar às células numéricas das colunas B, C e D
+    for (let i = 0; i < linhas.length; i++) {
+      for (const col of ['B', 'C', 'D']) {
+        const cel = ws[`${col}${i + 2}`];
+        if (cel && cel.t === 'n') cel.z = Number.isInteger(cel.v) ? '#,##0' : '#,##0.0';
+      }
+    }
+    ws['!cols'] = [{ wch: 12 }, { wch: 11 }, { wch: 11 }, { wch: 10 }, { wch: 14 }, { wch: 15 }, { wch: 16 }, { wch: 60 }];
+    ws['!freeze'] = { xSplit: 0, ySplit: 1 };
+    XLSX.utils.book_append_sheet(wb, ws, nomeAba(ch).slice(0, 31));
+  }
+  const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+  return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+}
+function gerarCsvTexto(regs: Registro[], chave: string): string {
+  const esc = (v: any) => { const s = String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+  const fmtN = (v: any) => (typeof v === 'number' ? nf.format(v) : v);
+  const linhas = ordenar(regs.filter(r => r.dia.startsWith(chave))).map(r => linhaPlanilha(r).map(fmtN));
+  // ponto e vírgula: separador que o Excel em português abre direto em colunas
+  return [CABECALHO, ...linhas].map(l => l.map(esc).join(';')).join('\r\n');
+}
+/** Dentro do Claude a página roda num quadro protegido: o download passa pela capacidade "downloads".
+ *  Hospedado (GitHub Pages), usa o link de download normal do navegador. */
+let dlNs: Promise<any> | null = null;
+function nsDownloads(): Promise<any> {
+  const c = (window as any).claude;
+  if (!c || typeof c.use !== 'function') return Promise.resolve(null);
+  if (!dlNs) dlNs = Promise.race([c.use('downloads'), new Promise(r => setTimeout(() => r(null), 4000))]).catch(() => null);
+  return dlNs;
+}
+async function baixar(blob: Blob, nome: string): Promise<void> {
+  const ns = await nsDownloads();
+  if (ns) {
+    try { await ns.save({ filename: nome, data: blob }); }
+    catch (e: any) { if (e && e.code !== 'declined') throw new Error('Não foi possível salvar o arquivo aqui. Use Copiar CSV ou abra o app hospedado.'); }
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = nome; a.rel = 'noopener';
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+/** Share Sheet do iOS com o arquivo anexado (Mail, Gmail, WhatsApp...). */
+async function compartilharArquivo(blob: Blob, nome: string, titulo: string, texto?: string): Promise<'ok' | 'cancelado' | 'indisponivel'> {
+  try {
+    const file = new File([blob], nome, { type: blob.type });
+    const nav: any = navigator;
+    if (nav.canShare && nav.canShare({ files: [file] })) {
+      await nav.share({ files: [file], title: titulo, text: texto });
+      return 'ok';
+    }
+    return 'indisponivel';
+  } catch (e: any) {
+    return e && e.name === 'AbortError' ? 'cancelado' : 'indisponivel';
+  }
+}
+
+/* ===================== Ícones ===================== */
+const Ic = ({ d, size = 24 }: { d: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
+);
+const IC = {
+  hoje: 'M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z',
+  hist: 'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  exp: 'M12 3v12M7 8l5-5 5 5M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5',
+  cfg: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M14 4v4M8 10v4M16 16v4',
+  lixo: 'M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6',
+  busca: 'M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM21 21l-4.3-4.3',
+};
+
+/* ===================== Diálogo (substitui alert/confirm) ===================== */
+interface Acao { rotulo: string; tom?: 'p' | 'd' | 'n'; fazer?: () => void }
+interface Dlg { titulo: string; texto?: string; acoes: Acao[] }
+
+function Dialogo({ dlg, fechar }: { dlg: Dlg; fechar: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.querySelector('button')?.focus(); }, [dlg]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4" style={{ background: 'rgba(0,0,0,.45)', paddingBottom: 'calc(env(safe-area-inset-bottom) + 16px)' }}
+      onClick={fechar} onKeyDown={(e) => e.key === 'Escape' && fechar()}>
+      <div ref={ref} role="alertdialog" aria-modal="true" aria-labelledby="dlg-t" className="w-full max-w-md rounded-3xl p-5 space-y-3" style={{ background: 'var(--bg)' }} onClick={e => e.stopPropagation()}>
+        <h2 id="dlg-t" className="disp text-2xl">{dlg.titulo}</h2>
+        {dlg.texto && <p className="text-[0.95rem]" style={{ color: 'var(--mut)', whiteSpace: 'pre-line' }}>{dlg.texto}</p>}
+        <div className="grid gap-2 pt-1">
+          {dlg.acoes.map((a, i) => (
+            <button key={i} className={`btn ${a.tom === 'p' ? 'btn-p' : a.tom === 'd' ? 'btn-d' : ''}`} onClick={() => { fechar(); a.fazer && a.fazer(); }}>{a.rotulo}</button>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ===================== Aba Hoje ===================== */
+function Hoje({ db, editando, salvar, abrir, avisar, sairEdicao }: {
+  db: Db; editando: Registro | null; salvar: (r: Registro, diaAntigo?: string) => void;
+  abrir: (d: Dlg) => void; avisar: (t: string) => void; sairEdicao: () => void;
+}) {
+  const ini = editando;
+  const [dia, setDia] = useState(ini ? ini.dia : hojeISO());
+  const sugerido = (d: string) => { const k = ultimoKmFim(db.registros, d); return k != null ? nf.format(k) : ''; };
+  const [kmIni, setKmIni] = useState(ini ? (ini.kmIni != null ? nf.format(ini.kmIni) : '') : sugerido(hojeISO()));
+  const [kmAuto, setKmAuto] = useState(!ini);
+  const [kmFim, setKmFim] = useState(ini && ini.kmFim != null ? nf.format(ini.kmFim) : '');
+  const [hIni, setHIni] = useState(ini ? ini.horaIni : '');
+  const [hFim, setHFim] = useState(ini ? ini.horaFim : '');
+  const [locais, setLocais] = useState(ini && ini.status === 'TRABALHADO' ? ini.locais : '');
+  const [status, setStatus] = useState<Status>(ini ? ini.status : 'TRABALHADO');
+  const [tentou, setTentou] = useState(false);
+
+  // ao trocar a data (registro novo), recalcula o KM Inicial sugerido enquanto o usuário não o editou
+  useEffect(() => { if (kmAuto && !ini) setKmIni(sugerido(dia)); }, [dia]);
+
+  const trab = status === 'TRABALHADO';
+  const ki = parseKm(kmIni), kf = parseKm(kmFim);
+  const total = trab && ki != null && kf != null ? Math.round((kf - ki) * 10) / 10 : null;
+  const mins = trab ? minutosEntre(hIni, hFim) : null;
+  const erroKm = trab && ki != null && kf != null && kf < ki ? 'KM Final menor que o KM Inicial.' : '';
+  const erroIniTxt = trab && kmIni.trim() && ki == null ? 'Número inválido.' : '';
+  const erroFimTxt = trab && kmFim.trim() && kf == null ? 'Número inválido.' : '';
+  const existente = db.registros.find(r => r.dia === dia);
+  const conflito = existente && (!ini || ini.dia !== dia);
+
+  function enviar(e: React.FormEvent) {
+    e.preventDefault();
+    setTentou(true);
+    if (!dia) return avisar('Informe a data.');
+    if (trab) {
+      if (ki == null || kf == null) return avisar('Preencha KM Inicial e KM Final.');
+      if (kf < ki) return avisar('KM Final precisa ser maior ou igual ao KM Inicial.');
+    }
+    const reg: Registro = trab
+      ? { dia, status, kmIni: ki, kmFim: kf, horaIni: hIni, horaFim: hFim, locais: locais.trim(), atualizado: Date.now() }
+      : { dia, status, kmIni: null, kmFim: null, horaIni: '', horaFim: '', locais: status, atualizado: Date.now() };
+    const efetivar = () => {
+      salvar(reg, ini && ini.dia !== dia ? ini.dia : undefined);
+      if (!ini) { // prepara o próximo dia
+        setKmIni(kf != null ? nf.format(kf) : kmIni); setKmAuto(true); setKmFim(''); setHIni(''); setHFim(''); setLocais(''); setTentou(false);
+      }
+    };
+    if (conflito) {
+      abrir({ titulo: 'Já existe registro', texto: `Há um registro salvo para ${fmtDia(dia)}. Deseja substituí-lo pelos dados atuais?`,
+        acoes: [{ rotulo: 'Sobrescrever', tom: 'd', fazer: efetivar }, { rotulo: 'Cancelar' }] });
+    } else efetivar();
+  }
+
+  return (
+    <form onSubmit={enviar} noValidate className="space-y-5" aria-label="Registro do dia">
+      {/* painel principal: os dois números do dia, calculados ao vivo */}
+      <section aria-live="polite" className="rounded-[26px] p-5 text-white" style={{ background: 'var(--acc)' }}>
+        <div className="flex items-center justify-between text-[0.85rem] font-semibold opacity-90">
+          <span>{ini ? 'Editando ' : ''}{fmtDia(dia)}</span><span>{status}</span>
+        </div>
+        {trab ? (
+          <div className="grid grid-cols-2 gap-3 mt-3">
+            <div><p className="text-[0.8rem] font-semibold opacity-85">KM total</p>
+              <p className="disp text-[clamp(2.8rem,15vw,4.4rem)]">{total != null && total >= 0 ? nf.format(total) : '–'}<span className="text-[1.4rem]"> km</span></p></div>
+            <div><p className="text-[0.8rem] font-semibold opacity-85">Tempo trabalhado</p>
+              <p className="disp text-[clamp(2.8rem,15vw,4.4rem)]">{mins != null ? fmtTempo(mins).replace('min', '') : '–'}<span className="text-[1.4rem]">{mins != null ? 'min' : ''}</span></p></div>
+          </div>
+        ) : <p className="disp text-[clamp(2.6rem,13vw,4rem)] mt-3">{status}</p>}
+      </section>
+
+      {conflito && (
+        <div role="status" className="sec flex items-center justify-between gap-3 text-[0.9rem]">
+          <span>Já existe registro em {fmtDia(dia)}.</span>
+          <button type="button" className="font-semibold underline" style={{ color: 'var(--acc)' }} onClick={() => abrir({ titulo: 'Carregar registro?', texto: 'Os campos serão substituídos pelo registro salvo para editar.', acoes: [{ rotulo: 'Carregar', tom: 'p', fazer: () => (window as any).__editar(existente) }, { rotulo: 'Cancelar' }] })}>Editar</button>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 gap-3">
+        <div><label className="lbl" htmlFor="f-dia">Dia</label>
+          <input id="f-dia" className="fld" type="date" value={dia} onChange={e => setDia(e.target.value)} required /></div>
+        <div><label className="lbl" htmlFor="f-st">Status</label>
+          <select id="f-st" className="fld" value={status} onChange={e => setStatus(e.target.value as Status)}>
+            {STATUS.map(s => <option key={s}>{s}</option>)}</select></div>
+      </div>
+
+      <fieldset disabled={!trab} className="space-y-4" aria-describedby={!trab ? 'f-off' : undefined}>
+        {!trab && <p id="f-off" className="text-[0.85rem]" style={{ color: 'var(--mut)' }}>Dia sem trabalho: será salvo só o status ({status}) em Locais Resumidos.</p>}
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="lbl" htmlFor="f-ki">KM Inicial</label>
+            {/* inputmode decimal: teclado numérico do iPhone com vírgula */}
+            <input id="f-ki" className="fld tabular-nums" inputMode="decimal" autoComplete="off" placeholder="26.804" value={kmIni}
+              aria-invalid={!!(erroIniTxt || (tentou && trab && ki == null))} onChange={e => { setKmIni(e.target.value); setKmAuto(false); }} />
+            {kmAuto && kmIni && !ini && <p className="text-[0.75rem] mt-1" style={{ color: 'var(--mut)' }}>Último KM Final salvo</p>}
+            {erroIniTxt && <p className="text-[0.8rem] mt-1 text-red-600">{erroIniTxt}</p>}</div>
+          <div><label className="lbl" htmlFor="f-kf">KM Final</label>
+            <input id="f-kf" className="fld tabular-nums" inputMode="decimal" autoComplete="off" placeholder="26.947" value={kmFim}
+              aria-invalid={!!(erroKm || erroFimTxt || (tentou && trab && kf == null))} aria-describedby="f-kmerr" onChange={e => setKmFim(e.target.value)} />
+            <p id="f-kmerr" className="text-[0.8rem] mt-1 text-red-600" aria-live="polite">{erroKm || erroFimTxt}</p></div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><label className="lbl" htmlFor="f-hi">Horário Início</label>
+            <input id="f-hi" className="fld" type="time" value={hIni} onChange={e => setHIni(e.target.value)} /></div>
+          <div><label className="lbl" htmlFor="f-hf">Horário Término</label>
+            <input id="f-hf" className="fld" type="time" value={hFim} onChange={e => setHFim(e.target.value)} /></div>
+        </div>
+        <div className="grid grid-cols-2 gap-3">
+          <div><span className="lbl" id="l-kt">KM Total</span><output aria-labelledby="l-kt" className="fld block tabular-nums" style={{ background: 'transparent' }}>{total != null ? `${nf.format(total)} km` : '–'}</output></div>
+          <div><span className="lbl" id="l-tt">Tempo Trabalhado</span><output aria-labelledby="l-tt" className="fld block tabular-nums" style={{ background: 'transparent' }}>{fmtTempo(mins)}</output></div>
+        </div>
+        <div><label className="lbl" htmlFor="f-loc">Locais Resumidos</label>
+          <textarea id="f-loc" className="fld" rows={3} value={locais} onChange={e => setLocais(e.target.value)} placeholder="Ex.: fazendas visitadas, abastecimentos, contatos" /></div>
+      </fieldset>
+
+      <div className="grid gap-2">
+        <button type="submit" className="btn btn-p text-[1.05rem]">{ini ? 'Salvar alterações' : 'Salvar registro'}</button>
+        {ini && <button type="button" className="btn" onClick={sairEdicao}>Cancelar edição</button>}
+      </div>
+    </form>
+  );
+}
+
+/* ===================== Aba Histórico ===================== */
+function Linha({ r, editar, excluir }: { r: Registro; editar: () => void; excluir: () => void }) {
+  // swipe para a esquerda revela o botão Excluir
+  const [dx, setDx] = useState(0);
+  const x0 = useRef<number | null>(null), y0 = useRef(0), mov = useRef(false);
+  const kt = kmTotal(r), tm = tempoReg(r);
+  return (
+    <li className="relative overflow-hidden rounded-2xl" style={{ background: '#d92d20' }}>
+      <button type="button" onClick={excluir} className="absolute right-0 top-0 bottom-0 w-24 text-white font-semibold" aria-label={`Excluir registro de ${fmtDia(r.dia)}`} tabIndex={dx ? 0 : -1}>Excluir</button>
+      <div className="relative flex items-center gap-3 p-3 pr-2 transition-transform" style={{ background: 'var(--card)', transform: `translateX(${dx}px)` }}
+        onTouchStart={e => { x0.current = e.touches[0].clientX; y0.current = e.touches[0].clientY; mov.current = false; }}
+        onTouchMove={e => { if (x0.current == null) return; const d = e.touches[0].clientX - x0.current; if (Math.abs(d) > 8 && Math.abs(d) > Math.abs(e.touches[0].clientY - y0.current)) { mov.current = true; setDx(Math.max(-96, Math.min(0, d + (dx < 0 ? -96 : 0)))); } }}
+        onTouchEnd={() => { x0.current = null; if (mov.current) setDx(dx < -48 ? -96 : 0); }}>
+        <button type="button" className="flex-1 text-left flex gap-3 items-center min-h-[48px]" onClick={() => { if (dx) setDx(0); else editar(); }} aria-label={`Editar ${fmtDia(r.dia)}`}>
+          <div className="w-14 shrink-0 text-center">
+            <p className="disp text-[1.7rem]">{r.dia.slice(8)}</p>
+            <p className="text-[0.75rem]" style={{ color: 'var(--mut)' }}>{SEMANA[dataLocal(r.dia).getDay()]}</p>
+          </div>
+          <div className="flex-1">
+            {r.status === 'TRABALHADO' ? (
+              <p className="font-semibold tabular-nums">{kt != null ? `${nf.format(kt)} km` : '–'} <span style={{ color: 'var(--mut)' }}>·</span> {fmtTempo(tm)}</p>
+            ) : <span className="chip">{r.status}</span>}
+            <p className="clamp1 text-[0.85rem]" style={{ color: 'var(--mut)' }}>{r.status === 'TRABALHADO' ? (r.locais || 'Sem locais') : ''}</p>
+          </div>
+        </button>
+        <button type="button" onClick={excluir} className="w-11 h-11 grid place-items-center rounded-full" style={{ color: 'var(--mut)' }} aria-label={`Excluir ${fmtDia(r.dia)}`}><Ic d={IC.lixo} size={20} /></button>
+      </div>
+    </li>
+  );
+}
+
+function Historico({ db, editar, excluir }: { db: Db; editar: (r: Registro) => void; excluir: (r: Registro) => void }) {
+  const [mes, setMes] = useState('todos');
+  const [q, setQ] = useState('');
+  const meses = useMemo(() => [...new Set(db.registros.map(r => r.dia.slice(0, 7)))].sort().reverse(), [db]);
+  const grupos = useMemo(() => {
+    const qq = semAcento(q.trim());
+    const f = db.registros.filter(r => (mes === 'todos' || r.dia.startsWith(mes)) && (!qq || semAcento(r.locais).includes(qq)));
+    const m = new Map<string, Registro[]>();
+    for (const r of [...f].sort((a, b) => b.dia.localeCompare(a.dia))) {
+      const k = r.dia.slice(0, 7); if (!m.has(k)) m.set(k, []); m.get(k)!.push(r);
+    }
+    return [...m.entries()];
+  }, [db, mes, q]);
+
+  if (!db.registros.length) return (
+    <div className="sec text-center py-10"><p className="disp text-2xl">Nenhum registro ainda</p><p style={{ color: 'var(--mut)' }}>Os dias salvos na aba Hoje aparecem aqui, agrupados por mês.</p></div>
+  );
+  return (
+    <div className="space-y-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.3fr)] gap-2">
+        <div><label className="lbl" htmlFor="h-mes">Mês</label>
+          <select id="h-mes" className="fld" value={mes} onChange={e => setMes(e.target.value)}>
+            <option value="todos">Todos</option>{meses.map(m => <option key={m} value={m}>{rotuloMes(m)}</option>)}</select></div>
+        <div><label className="lbl" htmlFor="h-q">Buscar em locais</label>
+          <input id="h-q" className="fld" type="search" value={q} onChange={e => setQ(e.target.value)} placeholder="Ex.: Olímpia" /></div>
+      </div>
+      <p className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>Toque para editar · deslize para a esquerda para excluir</p>
+      {!grupos.length && <p className="sec">Nada encontrado com esse filtro.</p>}
+      {grupos.map(([k, regs]) => {
+        const km = regs.reduce((s, r) => s + (kmTotal(r) || 0), 0);
+        const mn = regs.reduce((s, r) => s + (tempoReg(r) || 0), 0);
+        const dias = regs.filter(r => r.status === 'TRABALHADO').length;
+        return (
+          <section key={k} aria-labelledby={`m-${k}`}>
+            <div className="flex items-end justify-between gap-2 mb-2 pb-2" style={{ borderBottom: '2px solid var(--ink)' }}>
+              <h2 id={`m-${k}`} className="disp text-[1.9rem]">{rotuloMes(k)}</h2>
+              <p className="text-right text-[0.8rem] tabular-nums" style={{ color: 'var(--mut)' }}><b style={{ color: 'var(--acc)', fontSize: '1rem' }}>{nf.format(km)} km</b><br />{fmtTempo(mn)} · {dias} {dias === 1 ? 'dia' : 'dias'}</p>
+            </div>
+            <ul className="space-y-2">{regs.map(r => <Linha key={r.dia} r={r} editar={() => editar(r)} excluir={() => excluir(r)} />)}</ul>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ===================== Aba Exportar ===================== */
+function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avisar: (t: string) => void }) {
+  const meses = useMemo(() => { const s = new Set(db.registros.map(r => r.dia.slice(0, 7))); s.add(hojeISO().slice(0, 7)); return [...s].sort().reverse(); }, [db]);
+  const [mes, setMes] = useState(hojeISO().slice(0, 7));
+  const regsMes = ordenar(db.registros.filter(r => r.dia.startsWith(mes)));
+  const todosMeses = [...new Set(db.registros.map(r => r.dia.slice(0, 7)))].sort();
+  const [y, m] = mes.split('-');
+  const assunto = `Relatório Diário ${m}/${y}`;
+  const corpo = `Olá,\n\nSegue o Relatório Diário de Campo de ${rotuloMes(mes)} (${regsMes.length} registros).\n\nO arquivo .xlsx vai anexado.\n\nAtenciosamente.`;
+
+  const tentar = async (fn: () => any) => { try { await fn(); } catch (e: any) { avisar(e.message || 'Falha ao gerar o arquivo.'); } };
+  const vazio = () => { if (!regsMes.length) { avisar(`Sem registros em ${rotuloMes(mes)}.`); return true; } return false; };
+
+  async function compartilhar(textoExtra?: string) {
+    if (vazio()) return;
+    tentar(async () => {
+      const blob = gerarXlsx(db.registros, [mes]);
+      const r = await compartilharArquivo(blob, nomeArquivo([mes], 'xlsx'), assunto, textoExtra);
+      if (r === 'indisponivel') abrir({ titulo: 'Compartilhar indisponível', texto: 'Este navegador não permite enviar arquivos pelo menu Compartilhar. Use "Baixar .xlsx" e anexe o arquivo pelo app de e-mail. No iPhone, abra o app pelo Safari ou pela Tela de Início.', acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
+    });
+  }
+  function email() {
+    if (vazio()) return;
+    const para = db.config.email;
+    const href = `mailto:${encodeURIComponent(para)}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(corpo)}`;
+    abrir({ titulo: 'Enviar por e-mail',
+      texto: `O link de e-mail (mailto) não consegue anexar arquivos.\n\nPara mandar com o .xlsx anexado: toque em "Compartilhar com anexo" e escolha Mail ou Gmail${para ? ` — destino: ${para}` : ''}.\n\nPara só abrir o e-mail com assunto e texto prontos, use "Abrir e-mail sem anexo".`,
+      acoes: [
+        { rotulo: 'Compartilhar com anexo', tom: 'p', fazer: () => compartilhar(corpo) },
+        { rotulo: 'Abrir e-mail sem anexo', fazer: () => { window.location.href = href; } },
+        { rotulo: 'Cancelar' },
+      ] });
+  }
+  async function copiarCsv() {
+    if (vazio()) return;
+    try { await navigator.clipboard.writeText(gerarCsvTexto(db.registros, mes)); avisar('CSV copiado. Cole numa planilha.'); }
+    catch (e) { avisar('Não foi possível copiar neste navegador.'); }
+  }
+
+  return (
+    <div className="space-y-5">
+      <div><label className="lbl" htmlFor="e-mes">Mês do relatório</label>
+        <select id="e-mes" className="fld" value={mes} onChange={e => setMes(e.target.value)}>{meses.map(k => <option key={k} value={k}>{rotuloMes(k)}</option>)}</select></div>
+
+      <div className="grid gap-2">
+        <button className="btn btn-p" onClick={() => !vazio() && tentar(() => baixar(gerarXlsx(db.registros, [mes]), nomeArquivo([mes], 'xlsx')))}><Ic d={IC.exp} size={20} />Baixar .xlsx de {rotuloMes(mes)}</button>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn" onClick={() => compartilhar()}>Compartilhar</button>
+          <button className="btn" onClick={email}>Enviar por e-mail</button>
+        </div>
+        <button className="btn" disabled={!todosMeses.length} onClick={() => tentar(() => baixar(gerarXlsx(db.registros, todosMeses), nomeArquivo(todosMeses, 'xlsx')))}>Baixar .xlsx completo ({todosMeses.length} {todosMeses.length === 1 ? 'aba' : 'abas'}, uma por mês)</button>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn" onClick={() => !vazio() && tentar(() => baixar(new Blob(['﻿' + gerarCsvTexto(db.registros, mes)], { type: 'text/csv;charset=utf-8' }), nomeArquivo([mes], 'csv')))}>Baixar CSV</button>
+          <button className="btn" onClick={copiarCsv}>Copiar CSV</button>
+        </div>
+      </div>
+
+      <section aria-labelledby="prev-t">
+        <div className="flex items-end justify-between pb-2 mb-2" style={{ borderBottom: '2px solid var(--ink)' }}>
+          <h2 id="prev-t" className="disp text-[1.6rem]">{nomeAba(mes)}</h2>
+          <span className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>{regsMes.length} linhas</span>
+        </div>
+        {regsMes.length ? (
+          <div className="scroll"><table className="prev">
+            <thead><tr>{CABECALHO.map(h => <th key={h}>{h}</th>)}</tr></thead>
+            <tbody>{regsMes.map(r => { const l = linhaPlanilha(r); return (
+              <tr key={r.dia}>{l.map((v, i) => <td key={i} className={i > 0 && i < 7 ? 'n' : ''} style={i === 7 ? { minWidth: '14rem' } : undefined}>{typeof v === 'number' ? nf.format(v) : v}</td>)}</tr>); })}</tbody>
+          </table></div>
+        ) : <p className="sec text-[0.9rem]" style={{ color: 'var(--mut)' }}>Sem registros neste mês.</p>}
+      </section>
+    </div>
+  );
+}
+
+/* ===================== Aba Configurações ===================== */
+function Configuracoes({ db, setDb, abrir, avisar, pwa }: {
+  db: Db; setDb: (fn: (d: Db) => Db) => void; abrir: (d: Dlg) => void; avisar: (t: string) => void;
+  pwa: { prompt: any; instalado: boolean; offline: string; instalar: () => void };
+}) {
+  const [email, setEmail] = useState(db.config.email);
+  const arq = useRef<HTMLInputElement>(null);
+  const backupBlob = () => new Blob([JSON.stringify({ ...db, exportadoEm: new Date().toISOString() }, null, 2)], { type: 'application/json' });
+  const nomeBk = () => `relatorio-diario-backup-${hojeISO()}.json`;
+  const marcar = () => setDb(d => ({ ...d, config: { ...d.config, ultimoBackup: Date.now() } }));
+
+  function importar(f: File) {
+    const fr = new FileReader();
+    fr.onload = () => {
+      try {
+        const d = JSON.parse(String(fr.result));
+        const lista = (Array.isArray(d) ? d : d.registros);
+        if (!Array.isArray(lista)) throw new Error();
+        const validos = lista.filter(regValido).map(normalizar);
+        if (!validos.length) throw new Error();
+        abrir({ titulo: 'Importar backup', texto: `${validos.length} registros válidos encontrados${lista.length > validos.length ? ` (${lista.length - validos.length} ignorados)` : ''}.\n\nMesclar mantém os atuais e substitui só os dias repetidos. Substituir tudo apaga os atuais.`,
+          acoes: [
+            { rotulo: 'Mesclar', tom: 'p', fazer: () => { setDb(x => { const m = new Map(x.registros.map(r => [r.dia, r])); validos.forEach(r => m.set(r.dia, r)); return { ...x, registros: [...m.values()], config: { ...x.config, email: x.config.email || d.config?.email || '' } }; }); avisar('Backup mesclado.'); } },
+            { rotulo: 'Substituir tudo', tom: 'd', fazer: () => { setDb(x => ({ ...x, registros: validos, config: { ...x.config, email: d.config?.email || x.config.email } })); avisar('Backup restaurado.'); } },
+            { rotulo: 'Cancelar' },
+          ] });
+      } catch (e) { avisar('Arquivo inválido: não é um backup deste app.'); }
+    };
+    fr.readAsText(f);
+  }
+  function limpar() {
+    abrir({ titulo: 'Limpar todos os dados?', texto: `Isso apaga ${db.registros.length} registros deste aparelho. Faça um backup JSON antes.`,
+      acoes: [{ rotulo: 'Continuar', tom: 'd', fazer: () => setTimeout(() => abrir({ titulo: 'Confirmação final', texto: 'Não há como desfazer. Apagar tudo agora?',
+        acoes: [{ rotulo: 'Apagar tudo definitivamente', tom: 'd', fazer: () => { setDb(d => ({ ...d, registros: [] })); avisar('Dados apagados.'); } }, { rotulo: 'Cancelar' }] }), 50) },
+        { rotulo: 'Cancelar' }] });
+  }
+
+  const ub = db.config.ultimoBackup;
+  return (
+    <div className="space-y-6">
+      <section className="space-y-2" aria-labelledby="c-em">
+        <h2 id="c-em" className="disp text-[1.6rem]">E-mail destino</h2>
+        <label className="lbl" htmlFor="c-email">Usado no "Enviar por e-mail"</label>
+        <input id="c-email" className="fld" type="email" inputMode="email" autoComplete="email" value={email} placeholder="nome@empresa.com.br"
+          onChange={e => setEmail(e.target.value)} onBlur={() => setDb(d => ({ ...d, config: { ...d.config, email: email.trim() } }))} />
+      </section>
+
+      <section className="space-y-2" aria-labelledby="c-bk">
+        <h2 id="c-bk" className="disp text-[1.6rem]">Backup</h2>
+        <p className="text-[0.9rem]" style={{ color: 'var(--mut)' }}>
+          {db.registros.length} registros neste aparelho. {ub ? `Último backup: ${new Date(ub).toLocaleDateString('pt-BR')}.` : 'Nenhum backup feito ainda.'} Os dados ficam só neste navegador: se o Safari for limpo, eles somem.
+        </p>
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn btn-p" onClick={() => baixar(backupBlob(), nomeBk()).then(marcar, (e: any) => avisar(e.message))}>Exportar JSON</button>
+          <button className="btn" onClick={async () => { const r = await compartilharArquivo(backupBlob(), nomeBk(), 'Backup Relatório Diário'); if (r === 'ok') marcar(); else if (r === 'indisponivel') avisar('Compartilhar indisponível aqui. Use Exportar JSON.'); }}>Compartilhar JSON</button>
+        </div>
+        <button className="btn" onClick={() => arq.current?.click()}>Importar backup JSON</button>
+        <input ref={arq} type="file" accept="application/json,.json" className="hidden" aria-hidden="true" tabIndex={-1}
+          onChange={e => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = ''; }} />
+      </section>
+
+      <section className="space-y-2" aria-labelledby="c-pwa">
+        <h2 id="c-pwa" className="disp text-[1.6rem]">Instalar no iPhone</h2>
+        <div className="sec space-y-2 text-[0.9rem]">
+          <p><b>Status:</b> {pwa.instalado ? 'aberto como app instalado ✓' : pwa.prompt ? 'instalável neste navegador' : 'abrindo no navegador'}</p>
+          <p><b>Offline:</b> {pwa.offline}</p>
+          {pwa.prompt && <button className="btn btn-p" onClick={pwa.instalar}>Instalar app</button>}
+          <p style={{ color: 'var(--mut)' }}>No Safari, toque em <b>Compartilhar</b> → <b>Adicionar à Tela de Início</b>. Funciona com a página hospedada num endereço próprio (ex.: GitHub Pages ou Netlify).</p>
+        </div>
+      </section>
+
+      <section className="space-y-2" aria-labelledby="c-dz">
+        <h2 id="c-dz" className="disp text-[1.6rem]">Zona de perigo</h2>
+        <button className="btn btn-d" onClick={limpar} disabled={!db.registros.length}>Limpar todos os dados</button>
+      </section>
+    </div>
+  );
+}
+
+/* ===================== App ===================== */
+type Aba = 'hoje' | 'hist' | 'exp' | 'cfg';
+const ABAS: { id: Aba; rot: string; ic: string }[] = [
+  { id: 'hoje', rot: 'Hoje', ic: IC.hoje }, { id: 'hist', rot: 'Histórico', ic: IC.hist },
+  { id: 'exp', rot: 'Exportar', ic: IC.exp }, { id: 'cfg', rot: 'Config', ic: IC.cfg },
+];
+const TITULOS: Record<Aba, string> = { hoje: 'Relatório Diário de Campo', hist: 'Histórico', exp: 'Exportar', cfg: 'Configurações' };
+
+function App() {
+  const [db, setDbRaw] = useState<Db>(carregar);
+  const [aba, setAba] = useState<Aba>(() => { const h = location.hash.slice(1) as Aba; return ABAS.some(a => a.id === h) ? h : 'hoje'; });
+  const [editando, setEditando] = useState<Registro | null>(null);
+  const [dlg, setDlg] = useState<Dlg | null>(null);
+  const [toast, setToast] = useState('');
+  const [prompt, setPrompt] = useState<any>(null);
+  const [offline, setOffline] = useState((window as any).__swStatus || 'verificando…');
+  const tRef = useRef<any>(null);
+  const instalado = (navigator as any).standalone === true || matchMedia('(display-mode: standalone)').matches;
+
+  const setDb = (fn: (d: Db) => Db) => setDbRaw(d => fn(d));
+  // salva automaticamente após cada operação
+  useEffect(() => { if (!gravar(db)) avisar('Atenção: não foi possível salvar neste navegador.'); }, [db]);
+  useEffect(() => {
+    const onBip = (e: any) => { e.preventDefault(); setPrompt(e); };
+    const onSw = (e: any) => setOffline(e.detail);
+    const onHash = () => { const h = location.hash.slice(1) as Aba; if (ABAS.some(a => a.id === h)) setAba(h); };
+    if ((window as any).__bip) setPrompt((window as any).__bip);
+    addEventListener('beforeinstallprompt', onBip); addEventListener('sw-status', onSw as any); addEventListener('hashchange', onHash);
+    return () => { removeEventListener('beforeinstallprompt', onBip); removeEventListener('sw-status', onSw as any); removeEventListener('hashchange', onHash); };
+  }, []);
+  useEffect(() => { try { history.replaceState(null, '', '#' + aba); } catch (e) {} window.scrollTo(0, 0); }, [aba]);
+
+  function avisar(t: string) { setToast(t); clearTimeout(tRef.current); tRef.current = setTimeout(() => setToast(''), 3200); }
+  function salvar(r: Registro, diaAntigo?: string) {
+    setDb(d => ({ ...d, registros: [...d.registros.filter(x => x.dia !== r.dia && x.dia !== diaAntigo), r] }));
+    avisar(editando ? 'Alterações salvas.' : 'Registro salvo.');
+    if (editando) { setEditando(null); setAba('hist'); }
+  }
+  function editar(r: Registro) { setEditando(r); setAba('hoje'); }
+  (window as any).__editar = editar;
+  function excluir(r: Registro) {
+    setDlg({ titulo: 'Excluir registro?', texto: `${fmtDia(r.dia)} — ${r.status === 'TRABALHADO' ? `${kmTotal(r) != null ? nf.format(kmTotal(r)!) + ' km' : ''} ${fmtTempo(tempoReg(r))}` : r.status}`,
+      acoes: [{ rotulo: 'Excluir', tom: 'd', fazer: () => { setDb(d => ({ ...d, registros: d.registros.filter(x => x.dia !== r.dia) })); avisar('Registro excluído.'); } }, { rotulo: 'Cancelar' }] });
+  }
+
+  return (
+    <div className="min-h-[100dvh]">
+      <header className="safe-top px-4 pb-3 max-w-xl mx-auto" style={{ paddingLeft: 'max(16px, env(safe-area-inset-left))', paddingRight: 'max(16px, env(safe-area-inset-right))' }}>
+        <p className="text-[0.8rem] font-semibold" style={{ color: 'var(--mut)' }}>{new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
+        <h1 className="disp text-[clamp(2rem,9vw,2.9rem)]">{TITULOS[aba]}</h1>
+      </header>
+      <main className="px-4 max-w-xl mx-auto" style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 96px)', paddingLeft: 'max(16px, env(safe-area-inset-left))', paddingRight: 'max(16px, env(safe-area-inset-right))' }}>
+        {aba === 'hoje' && <Hoje key={editando ? 'e-' + editando.dia + editando.atualizado : 'novo'} db={db} editando={editando} salvar={salvar} abrir={setDlg} avisar={avisar} sairEdicao={() => { setEditando(null); }} />}
+        {aba === 'hist' && <Historico db={db} editar={editar} excluir={excluir} />}
+        {aba === 'exp' && <Exportar db={db} abrir={setDlg} avisar={avisar} />}
+        {aba === 'cfg' && <Configuracoes db={db} setDb={setDb} abrir={setDlg} avisar={avisar}
+          pwa={{ prompt, instalado, offline, instalar: async () => { if (!prompt) return; prompt.prompt(); try { await prompt.userChoice; } catch (e) {} setPrompt(null); } }} />}
+      </main>
+
+      {toast && <div role="status" aria-live="polite" className="fixed left-1/2 -translate-x-1/2 z-40 px-4 py-3 rounded-2xl text-[0.9rem] font-semibold shadow-lg max-w-[90vw]" style={{ bottom: 'calc(env(safe-area-inset-bottom) + 84px)', background: 'var(--ink)', color: 'var(--bg)' }}>{toast}</div>}
+
+      <nav className="tabbar fixed bottom-0 inset-x-0 z-30 border-t" style={{ background: 'color-mix(in srgb, var(--bg) 92%, transparent)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', borderColor: 'var(--line)' }} aria-label="Navegação principal">
+        <ul className="grid grid-cols-4 max-w-xl mx-auto" role="tablist">
+          {ABAS.map(a => (
+            <li key={a.id}><button role="tab" aria-selected={aba === a.id} onClick={() => { if (a.id !== 'hoje') setEditando(null); setAba(a.id); }}
+              className="w-full flex flex-col items-center gap-0.5 pt-2 pb-1.5 min-h-[56px] text-[0.72rem] font-semibold" style={{ color: aba === a.id ? 'var(--acc)' : 'var(--mut)' }}>
+              <Ic d={a.ic} /><span>{a.rot}</span></button></li>
+          ))}
+        </ul>
+      </nav>
+      {dlg && <Dialogo dlg={dlg} fechar={() => setDlg(null)} />}
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById('root')!).render(<App />);
+</script>
+
+<script>
+{
+/* ===================== PWA: manifest inline, ícone e Service Worker ===================== */
+// Ícone PNG desenhado em canvas: o iOS não aceita SVG como apple-touch-icon
+function icone(t){const c=document.createElement('canvas');c.width=c.height=t;const g=c.getContext('2d');g.fillStyle='#ff4a1c';g.fillRect(0,0,t,t);g.strokeStyle='#fff';g.lineCap='round';g.lineWidth=t*.08;g.beginPath();g.arc(t/2,t*.66,t*.28,Math.PI,0);g.stroke();g.beginPath();g.moveTo(t/2,t*.66);g.lineTo(t*.64,t*.47);g.stroke();g.fillStyle='#fff';g.font='800 '+Math.round(t*.16)+'px sans-serif';g.textAlign='center';g.fillText('KM',t/2,t*.88);return c.toDataURL('image/png');}
+// Se manifest.json existe ao lado (GitHub Pages), usa os arquivos reais. Se não (ex.: artefato), gera tudo em memória.
+fetch('manifest.json',{cache:'no-store'}).then(r=>{if(!r.ok)throw 0;}).catch(()=>{try{
+  const i180=icone(180),i512=icone(512);
+  document.getElementById('touch-icon').href=i180;
+  document.getElementById('manifest-link').remove();
+  // Manifest gerado em memória (Blob). O Chrome/Android usa; o iOS usa as metas apple-* acima.
+  const man={name:'Relatório Diário de Campo',short_name:'Relatório',start_url:location.href.split('#')[0],scope:location.href.split('#')[0].replace(/[^/]*$/,''),display:'standalone',background_color:'#ffffff',theme_color:'#ff4a1c',lang:'pt-BR',icons:[{src:i180,sizes:'180x180',type:'image/png'},{src:i512,sizes:'512x512',type:'image/png',purpose:'any maskable'}]};
+  const l=document.createElement('link');l.rel='manifest';l.href=URL.createObjectURL(new Blob([JSON.stringify(man)],{type:'application/manifest+json'}));document.head.appendChild(l);
+}catch(e){}});
+addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.__bip=e;});
+
+/*
+ * Service Worker para uso offline.
+ * 1º tenta registrar ./sw.js (arquivo ao lado do HTML — é o que funciona de verdade no Safari e no Chrome).
+ * 2º, se não existir, tenta o mesmo código via Blob URL. Atenção: a especificação exige que o SW venha
+ *    de http(s) da mesma origem, então Safari e Chrome normalmente recusam blob:. Fica como tentativa.
+ * Estratégia: página = rede primeiro, cache como reserva; bibliotecas/fontes da CDN = cache primeiro.
+ */
+const SW_SRC=`const C='rdc-v1';
+const PRE=['./','https://cdn.tailwindcss.com/3.4.16','https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js','https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js','https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'];
+self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>Promise.all(PRE.map(u=>c.add(new Request(u,{mode:u.startsWith('http')?'no-cors':'same-origin'})).catch(()=>{})))).then(()=>self.skipWaiting()));});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()));});
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;
+ if(r.mode==='navigate'){e.respondWith(fetch(r).then(res=>{const cp=res.clone();caches.open(C).then(c=>c.put('./',cp));return res;}).catch(()=>caches.match('./')));return;}
+ e.respondWith(caches.match(r).then(hit=>hit||fetch(r).then(res=>{if(res&&(res.ok||res.type==='opaque')){const cp=res.clone();caches.open(C).then(c=>c.put(r,cp));}return res;})));});`;
+window.__SW_SRC=SW_SRC;
+function swStatus(t){window.__swStatus=t;dispatchEvent(new CustomEvent('sw-status',{detail:t}));}
+if('serviceWorker' in navigator && /^https:|^http:\/\/(localhost|127\.0\.0\.1)/.test(location.href)){
+  navigator.serviceWorker.register('sw.js').then(()=>swStatus('ativo — o app abre sem internet depois do primeiro acesso'))
+  .catch(()=>{try{return navigator.serviceWorker.register(URL.createObjectURL(new Blob([SW_SRC],{type:'text/javascript'}))).then(()=>swStatus('ativo (modo Blob)'));}catch(e){throw e}})
+  .catch(()=>swStatus('indisponível aqui — hospede o index.html com o sw.js ao lado para funcionar sem internet'));
+} else swStatus('indisponível aqui — hospede o index.html com o sw.js ao lado para funcionar sem internet');
+}
+</script>
+<script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js"></script>
+<script>
+{
+// Compila o TSX acima (TypeScript + JSX) e executa. Sem internet e sem cache, mostra o aviso.
+const msg=document.getElementById('boot-msg');
+if(!(window.React&&window.ReactDOM&&window.Babel)){ if(msg) msg.textContent='Não foi possível carregar as bibliotecas. Abra uma vez com internet para ativar o modo offline.'; }
+else{
+  try{
+    const src=document.getElementById('app-src').textContent;
+    const out=Babel.transform(src,{presets:[['typescript',{isTSX:true,allExtensions:true}],'react'],filename:'app.tsx'}).code;
+    const s=document.createElement('script');s.textContent=out;document.body.appendChild(s);
+  }catch(e){ if(msg) msg.textContent='Erro ao iniciar: '+e.message; }
+}
+}
+</script>
+</body>
+</html>

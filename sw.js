@@ -9,7 +9,7 @@
  *
  * Para forçar atualização geral, mude a versão em CACHE (ex.: 'rdc-v2').
  */
-const CACHE = 'rdc-v2';
+const CACHE = 'rdc-v3';
 
 const LOCAIS = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 const CDN = [
@@ -43,6 +43,8 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET') return;
+  // verificação de versão do botão "Verificar atualizações": sempre direto na rede, nunca do cache
+  if (new URL(req.url).searchParams.has('check')) return;
 
   // Navegação (abrir o app): rede primeiro, cache como reserva offline
   if (req.mode === 'navigate') {

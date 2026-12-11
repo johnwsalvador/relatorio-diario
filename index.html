@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <title>Relatório Diário de Campo</title>
 <meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
+<!-- Versão do app: aumente a cada publicação no GitHub para o botão "Verificar atualizações" detectar -->
+<meta name="app-version" content="1.1.0">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- PWA / iOS -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -80,7 +82,7 @@ interface Registro {
   status: Status;
   atualizado: number;     // carimbo de quando foi salvo
 }
-interface Config { email: string; ultimoBackup: number | null }
+interface Config { email: string; whatsapp: string; ultimoBackup: number | null }
 interface Db { versao: 1; registros: Registro[]; config: Config }
 
 const CHAVE = 'relatorio-diario-v1';
@@ -111,11 +113,11 @@ function carregar(): Db {
       const d = JSON.parse(raw);
       if (Array.isArray(d.registros)) {
         return { versao: 1, registros: d.registros.filter(regValido).map(normalizar),
-          config: { email: d.config?.email || '', ultimoBackup: d.config?.ultimoBackup ?? null } };
+          config: { email: d.config?.email || '', whatsapp: d.config?.whatsapp || '', ultimoBackup: d.config?.ultimoBackup ?? null } };
       }
     }
   } catch (e) {}
-  return { versao: 1, registros: [], config: { email: '', ultimoBackup: null } };
+  return { versao: 1, registros: [], config: { email: '', whatsapp: '', ultimoBackup: null } };
 }
 function gravar(d: Db): boolean {
   try { localStorage.setItem(CHAVE, JSON.stringify(d)); return true; } catch (e) { return false; }
@@ -257,6 +259,24 @@ async function compartilharArquivo(blob: Blob, nome: string, titulo: string, tex
   } catch (e: any) {
     return e && e.name === 'AbortError' ? 'cancelado' : 'indisponivel';
   }
+}
+
+/* ===================== Atualizações ===================== */
+const VERSAO: string = (document.querySelector('meta[name="app-version"]') as HTMLMetaElement | null)?.content || '1.0.0';
+/** Busca o index.html publicado (sem cache) e lê a versão dele. null = sem internet ou indisponível. */
+async function versaoPublicada(): Promise<string | null> {
+  try {
+    const r = await fetch('index.html?check=' + Date.now(), { cache: 'no-store' });
+    if (!r.ok) return null;
+    const m = (await r.text()).match(/<meta name="app-version" content="([^"]+)"/);
+    return m ? m[1] : null;
+  } catch (e) { return null; }
+}
+/** Atualiza o Service Worker, limpa o cache do app (não os registros!) e recarrega já com a versão nova. */
+async function aplicarAtualizacao() {
+  try { const reg = await navigator.serviceWorker?.getRegistration(); if (reg) await reg.update(); } catch (e) {}
+  try { const ks = await caches.keys(); await Promise.all(ks.map(k => caches.delete(k))); } catch (e) {}
+  location.reload();
 }
 
 /* ===================== Ícones ===================== */
@@ -526,6 +546,33 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
         { rotulo: 'Cancelar' },
       ] });
   }
+  /** Resumo do mês em texto para o WhatsApp (negrito com *asteriscos*, formatação do próprio WhatsApp). */
+  function resumoTexto(): string {
+    const trab = regsMes.filter(r => r.status === 'TRABALHADO');
+    const km = trab.reduce((s, r) => s + (kmTotal(r) || 0), 0);
+    const mn = trab.reduce((s, r) => s + (tempoReg(r) || 0), 0);
+    const linhas = regsMes.map(r => {
+      const d = `${r.dia.slice(8)}/${r.dia.slice(5, 7)}`;
+      if (r.status !== 'TRABALHADO') return `${d} — ${r.status}`;
+      const kt = kmTotal(r);
+      return `${d} — ${kt != null ? nf.format(kt) + ' km' : '–'} · ${fmtTempo(tempoReg(r))}${r.locais ? ' — ' + r.locais : ''}`;
+    });
+    return [`*Relatório Diário — ${rotuloMes(mes)}*`, `Dias trabalhados: ${trab.length}`, `KM total: ${nf.format(km)} km`, `Tempo total: ${fmtTempo(mn)}`, '', ...linhas].join('\n');
+  }
+  function whatsapp() {
+    if (vazio()) return;
+    // número salvo em Config → wa.me/55DDDNUMERO; sem número, o WhatsApp pede o contato
+    let num = (db.config.whatsapp || '').replace(/\D/g, '');
+    if (num && num.length <= 11) num = '55' + num;
+    const link = `https://wa.me/${num}?text=${encodeURIComponent(resumoTexto())}`;
+    abrir({ titulo: 'Enviar pelo WhatsApp',
+      texto: `Arquivo: abre o menu Compartilhar com o .xlsx anexado — escolha WhatsApp e o contato.\n\nResumo: manda o texto do mês (totais e dia a dia) direto na conversa${num ? ` com ${db.config.whatsapp}` : ''}.`,
+      acoes: [
+        { rotulo: 'Enviar arquivo .xlsx', tom: 'p', fazer: () => compartilhar(`Relatório Diário ${rotuloMes(mes)}`) },
+        { rotulo: 'Enviar resumo em texto', fazer: () => { const w = window.open(link, '_blank'); if (!w) window.location.href = link; } },
+        { rotulo: 'Cancelar' },
+      ] });
+  }
   async function copiarCsv() {
     if (vazio()) return;
     try { await navigator.clipboard.writeText(gerarCsvTexto(db.registros, mes)); avisar('CSV copiado. Cole numa planilha.'); }
@@ -539,6 +586,9 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
 
       <div className="grid gap-2">
         <button className="btn btn-p" onClick={() => !vazio() && tentar(() => baixar(gerarXlsx(db.registros, [mes]), nomeArquivo([mes], 'xlsx')))}><Ic d={IC.exp} size={20} />Baixar .xlsx de {rotuloMes(mes)}</button>
+        <button className="btn" onClick={whatsapp} style={{ background: '#25d366', borderColor: '#25d366', color: '#06301a' }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3.9 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.5-.3Z"/></svg>
+          Enviar pelo WhatsApp</button>
         <div className="grid grid-cols-2 gap-2">
           <button className="btn" onClick={() => compartilhar()}>Compartilhar</button>
           <button className="btn" onClick={email}>Enviar por e-mail</button>
@@ -568,11 +618,20 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
 }
 
 /* ===================== Aba Configurações ===================== */
-function Configuracoes({ db, setDb, abrir, avisar, pwa }: {
+function Configuracoes({ db, setDb, abrir, avisar, pwa, nova, setNova }: {
   db: Db; setDb: (fn: (d: Db) => Db) => void; abrir: (d: Dlg) => void; avisar: (t: string) => void;
   pwa: { prompt: any; instalado: boolean; offline: string; instalar: () => void };
+  nova: string | null; setNova: (v: string | null) => void;
 }) {
   const [email, setEmail] = useState(db.config.email);
+  const [zap, setZap] = useState(db.config.whatsapp || '');
+  const [verif, setVerif] = useState<'' | 'buscando' | 'ok' | 'erro'>('');
+  async function verificar() {
+    setVerif('buscando');
+    const v = await versaoPublicada();
+    if (v == null) { setVerif('erro'); return; }
+    if (v !== VERSAO) { setNova(v); setVerif(''); } else { setNova(null); setVerif('ok'); }
+  }
   const arq = useRef<HTMLInputElement>(null);
   const backupBlob = () => new Blob([JSON.stringify({ ...db, exportadoEm: new Date().toISOString() }, null, 2)], { type: 'application/json' });
   const nomeBk = () => `relatorio-diario-backup-${hojeISO()}.json`;
@@ -612,6 +671,10 @@ function Configuracoes({ db, setDb, abrir, avisar, pwa }: {
         <label className="lbl" htmlFor="c-email">Usado no "Enviar por e-mail"</label>
         <input id="c-email" className="fld" type="email" inputMode="email" autoComplete="email" value={email} placeholder="nome@empresa.com.br"
           onChange={e => setEmail(e.target.value)} onBlur={() => setDb(d => ({ ...d, config: { ...d.config, email: email.trim() } }))} />
+        <label className="lbl pt-2" htmlFor="c-zap">WhatsApp destino (opcional, com DDD)</label>
+        <input id="c-zap" className="fld" type="tel" inputMode="tel" autoComplete="tel" value={zap} placeholder="(17) 99999-9999"
+          onChange={e => setZap(e.target.value)} onBlur={() => setDb(d => ({ ...d, config: { ...d.config, whatsapp: zap.trim() } }))} />
+        <p className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>Com número, o resumo já abre na conversa dessa pessoa. Sem número, o WhatsApp pede para escolher o contato.</p>
       </section>
 
       <section className="space-y-2" aria-labelledby="c-bk">
@@ -626,6 +689,27 @@ function Configuracoes({ db, setDb, abrir, avisar, pwa }: {
         <button className="btn" onClick={() => arq.current?.click()}>Importar backup JSON</button>
         <input ref={arq} type="file" accept="application/json,.json" className="hidden" aria-hidden="true" tabIndex={-1}
           onChange={e => { const f = e.target.files?.[0]; if (f) importar(f); e.target.value = ''; }} />
+      </section>
+
+      <section className="space-y-2" aria-labelledby="c-up">
+        <h2 id="c-up" className="disp text-[1.6rem]">Atualizações</h2>
+        <div className="sec space-y-3 text-[0.9rem]">
+          <p><b>Versão instalada:</b> {VERSAO}</p>
+          {nova ? (
+            <>
+              <p role="status" className="font-semibold" style={{ color: 'var(--acc)' }}>Nova versão {nova} disponível.</p>
+              <button className="btn btn-p" onClick={aplicarAtualizacao}>Atualizar agora</button>
+              <p style={{ color: 'var(--mut)' }}>Seus registros não são apagados: só o app é trocado.</p>
+            </>
+          ) : (
+            <>
+              <button className="btn" onClick={verificar} disabled={verif === 'buscando'}>{verif === 'buscando' ? 'Verificando…' : 'Verificar atualizações'}</button>
+              <p role="status" style={{ color: 'var(--mut)' }}>
+                {verif === 'ok' ? 'Você já está na versão mais recente.' : verif === 'erro' ? 'Sem conexão. Tente de novo com internet.' : 'O app também verifica sozinho ao abrir com internet.'}
+              </p>
+            </>
+          )}
+        </div>
       </section>
 
       <section className="space-y-2" aria-labelledby="c-pwa">
@@ -662,6 +746,9 @@ function App() {
   const [toast, setToast] = useState('');
   const [prompt, setPrompt] = useState<any>(null);
   const [offline, setOffline] = useState((window as any).__swStatus || 'verificando…');
+  const [nova, setNova] = useState<string | null>(null);
+  // verificação silenciosa ao abrir: se houver versão nova, marca a aba Config e avisa
+  useEffect(() => { versaoPublicada().then(v => { if (v && v !== VERSAO) { setNova(v); avisar(`Nova versão ${v} disponível em Config.`); } }); }, []);
   const tRef = useRef<any>(null);
   const instalado = (navigator as any).standalone === true || matchMedia('(display-mode: standalone)').matches;
 
@@ -702,7 +789,8 @@ function App() {
         {aba === 'hist' && <Historico db={db} editar={editar} excluir={excluir} />}
         {aba === 'exp' && <Exportar db={db} abrir={setDlg} avisar={avisar} />}
         {aba === 'cfg' && <Configuracoes db={db} setDb={setDb} abrir={setDlg} avisar={avisar}
-          pwa={{ prompt, instalado, offline, instalar: async () => { if (!prompt) return; prompt.prompt(); try { await prompt.userChoice; } catch (e) {} setPrompt(null); } }} />}
+          pwa={{ prompt, instalado, offline, instalar: async () => { if (!prompt) return; prompt.prompt(); try { await prompt.userChoice; } catch (e) {} setPrompt(null); } }}
+          nova={nova} setNova={setNova} />}
       </main>
 
       {toast && <div role="status" aria-live="polite" className="fixed left-1/2 -translate-x-1/2 z-40 px-4 py-3 rounded-2xl text-[0.9rem] font-semibold shadow-lg max-w-[90vw]" style={{ bottom: 'calc(env(safe-area-inset-bottom) + 84px)', background: 'var(--ink)', color: 'var(--bg)' }}>{toast}</div>}
@@ -712,7 +800,8 @@ function App() {
           {ABAS.map(a => (
             <li key={a.id}><button role="tab" aria-selected={aba === a.id} onClick={() => { if (a.id !== 'hoje') setEditando(null); setAba(a.id); }}
               className="w-full flex flex-col items-center gap-0.5 pt-2 pb-1.5 min-h-[56px] text-[0.72rem] font-semibold" style={{ color: aba === a.id ? 'var(--acc)' : 'var(--mut)' }}>
-              <Ic d={a.ic} /><span>{a.rot}</span></button></li>
+              <span className="relative"><Ic d={a.ic} />{a.id === 'cfg' && nova && <span className="absolute -top-0.5 -right-1 w-2.5 h-2.5 rounded-full" style={{ background: 'var(--acc)' }} aria-label="atualização disponível" />}</span>
+              <span>{a.rot}</span></button></li>
           ))}
         </ul>
       </nav>
@@ -751,7 +840,7 @@ const SW_SRC=`const C='rdc-v1';
 const PRE=['./','https://cdn.tailwindcss.com/3.4.16','https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js','https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js','https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>Promise.all(PRE.map(u=>c.add(new Request(u,{mode:u.startsWith('http')?'no-cors':'same-origin'})).catch(()=>{})))).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()));});
-self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET')return;
+self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||new URL(r.url).searchParams.has('check'))return;
  if(r.mode==='navigate'){e.respondWith(fetch(r).then(res=>{const cp=res.clone();caches.open(C).then(c=>c.put('./',cp));return res;}).catch(()=>caches.match('./')));return;}
  e.respondWith(caches.match(r).then(hit=>hit||fetch(r).then(res=>{if(res&&(res.ok||res.type==='opaque')){const cp=res.clone();caches.open(C).then(c=>c.put(r,cp));}return res;})));});`;
 window.__SW_SRC=SW_SRC;

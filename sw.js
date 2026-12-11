@@ -9,7 +9,7 @@
  *
  * Para forçar atualização geral, mude a versão em CACHE (ex.: 'rdc-v2').
  */
-const CACHE = 'rdc-v1';
+const CACHE = 'rdc-v2';
 
 const LOCAIS = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 const CDN = [

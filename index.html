@@ -5,7 +5,7 @@
 <title>Relatório Diário de Campo</title>
 <meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
 <!-- Versão do app: aumente a cada publicação no GitHub para o botão "Verificar atualizações" detectar -->
-<meta name="app-version" content="1.1.0">
+<meta name="app-version" content="1.1.1">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- PWA / iOS -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -58,6 +58,7 @@ input.fld::-webkit-date-and-time-value{text-align:left;margin:0;min-height:1.4em
 table.prev{width:100%;border-collapse:collapse;font-size:.8125rem}
 table.prev th{text-align:left;color:var(--mut);font-weight:600;border-bottom:1.5px solid var(--line);padding:.4rem .5rem;white-space:nowrap}
 table.prev td{border-bottom:1px solid var(--line);padding:.4rem .5rem;vertical-align:top}
+table.prev td:first-child{white-space:nowrap}
 table.prev td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .scroll{overflow-x:auto}
 .clamp1{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

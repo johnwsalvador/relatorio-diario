@@ -24,7 +24,8 @@ O controle diário de KM e horas era feito numa planilha Excel. O app leva esse 
 - **Status do dia:** Trabalhado, Feriado, Férias ou Não trabalhou. Dias sem trabalho desativam os campos numéricos.
 - **Validações:** KM final ≥ KM inicial; aviso quando já existe registro na data, com opção de sobrescrever.
 - **Histórico:** agrupado por mês com totais de KM, horas e dias; busca nos locais; toque para editar, deslize para excluir.
-- **Exportação:** `.xlsx` real (uma aba por mês, cabeçalho idêntico à planilha original), **PDF** em A4 paisagem com resumo, tabela e assinatura, CSV para Excel em português e prévia na tela.
+- **Período do envio:** um dia ou o mês completo, escolhido no topo da aba Exportar.
+- **Exportação:** `.xlsx` real (uma aba por mês, cabeçalho idêntico à planilha original), **PDF** em A4 paisagem com resumo, tabela (um local por linha, motivo ao lado) e assinatura; botão **Enviar PDF** direto para WhatsApp, Mail ou Gmail, CSV para Excel em português e prévia na tela.
 - **Envio:** e-mail com PDF + planilha anexados pelo menu Compartilhar do iPhone; corpo de e-mail em **tabela formatada** (copiar e colar no Mail/Gmail) com assinatura configurável; resumo do mês direto no WhatsApp.
 - **Offline e instalável:** funciona sem internet depois do primeiro acesso; ícone na Tela de Início.
 - **Backup:** exportar/importar JSON (mesclar ou substituir); botão de verificar atualizações.

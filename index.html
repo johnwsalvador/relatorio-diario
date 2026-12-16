@@ -5,7 +5,7 @@
 <title>Relatório Diário de Campo</title>
 <meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
 <!-- Versão do app: aumente a cada publicação no GitHub para o botão "Verificar atualizações" detectar -->
-<meta name="app-version" content="1.2.0">
+<meta name="app-version" content="1.3.0">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- PWA / iOS -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -226,8 +226,13 @@ function linhaPlanilha(r: Registro): (string | number)[] {
   return [r.dia, r.kmIni ?? '–', r.kmFim ?? '–', kmTotal(r) ?? '–', r.horaIni || '–', r.horaFim || '–', fmtTempo(tempoReg(r)), r.locais];
 }
 function nomeAba(chave: string) { const [y, m] = chave.split('-'); return `Relatório Diario ${m}-${y}`; }
+/** "2026-12-10" → "10/12/2026" */
+function dataBR(iso: string) { return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`; }
+const SEMANA_LONGA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+/** Período do relatório: dia ("10/12/2026, quinta-feira") ou mês ("Dezembro/2026"). */
+function rotuloPeriodo(p: string) { return p.length === 10 ? `${dataBR(p)}, ${SEMANA_LONGA[dataLocal(p).getDay()]}` : rotuloMes(p); }
 function nomeArquivo(chaves: string[], ext: string) {
-  if (chaves.length === 1) { const [y, m] = chaves[0].split('-'); return `Relatorio diario ${m}-${y.slice(2)}.${ext}`; }
+  if (chaves.length === 1) { const [y, m, d] = chaves[0].split('-'); return d ? `Relatorio diario ${d}-${m}-${y.slice(2)}.${ext}` : `Relatorio diario ${m}-${y.slice(2)}.${ext}`; }
   return `Relatorio diario completo.${ext}`;
 }
 
@@ -252,7 +257,7 @@ function gerarXlsx(regs: Registro[], chaves: string[]): Blob {
     }
     ws['!cols'] = [{ wch: 12 }, { wch: 11 }, { wch: 11 }, { wch: 10 }, { wch: 14 }, { wch: 15 }, { wch: 16 }, { wch: 60 }];
     ws['!freeze'] = { xSplit: 0, ySplit: 1 };
-    XLSX.utils.book_append_sheet(wb, ws, nomeAba(ch).slice(0, 31));
+    XLSX.utils.book_append_sheet(wb, ws, nomeAba(ch.slice(0, 7)).slice(0, 31));
   }
   const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
@@ -295,7 +300,7 @@ function gerarHtmlEmail(regsTodos: Registro[], mes: string, a: Assinatura): stri
   const assin = linhasAssinatura(a).map((l, i) => `<div style="${F}font-size:${i === 0 ? 14 : 12}px;${i === 0 ? 'font-weight:bold;color:#1a1a1a' : 'color:#555555'}">${escH(l)}</div>`).join('');
   return `<div style="${F}color:#1a1a1a;max-width:760px">
 <p style="${F}font-size:14px;margin:0 0 12px">Olá,</p>
-<p style="${F}font-size:14px;margin:0 0 16px">Segue o <b>Relatório Diário de Campo de ${escH(rotuloMes(mes))}</b>.</p>
+<p style="${F}font-size:14px;margin:0 0 16px">Segue o <b>Relatório Diário de Campo de ${escH(rotuloPeriodo(mes))}</b>.</p>
 <table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:8px 0;margin:0 -8px 16px"><tr>${caixa('Dias trabalhados', String(t.dias))}${caixa('KM rodados', escH(nf.format(t.km)) + ' km')}${caixa('Tempo trabalhado', escH(fmtTempo(t.min)))}${t.outros ? caixa('Sem trabalho', String(t.outros)) : ''}</tr></table>
 <table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%">
 <thead><tr>${th('Dia')}${th('KM (inicial → final)')}${th('KM total', 'right')}${th('Horário / tempo')}${th('Locais e motivo da visita')}</tr></thead>
@@ -317,7 +322,7 @@ function gerarTextoEmail(regsTodos: Registro[], mes: string, a: Assinatura): str
     const vis = visitasDe(r).map(v => v.motivo ? `${v.local} (${v.motivo})` : v.local).join('; ');
     return `${fmtDia(r.dia)}  |  ${kt != null ? nf.format(kt) + ' km' : '–'}  |  ${r.horaIni || '–'}–${r.horaFim || '–'} (${fmtTempo(tempoReg(r))})${vis ? '  |  ' + vis : ''}`;
   });
-  return [`Olá,`, ``, `Segue o Relatório Diário de Campo de ${rotuloMes(mes)}.`, ``,
+  return [`Olá,`, ``, `Segue o Relatório Diário de Campo de ${rotuloPeriodo(mes)}.`, ``,
     `RESUMO`, `Dias trabalhados: ${t.dias}`, `KM rodados: ${nf.format(t.km)} km`, `Tempo trabalhado: ${fmtTempo(t.min)}`, ``,
     `DIA A DIA`, ...linhas, ``, `A planilha completa (.xlsx) segue em anexo.`, ``, `Atenciosamente,`, ...linhasAssinatura(a)].join('\n');
 }
@@ -346,7 +351,7 @@ function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
     doc.setTextColor(...INK); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
     doc.text('Relatório Diário de Campo', M, 15);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(...MUT);
-    doc.text(lim(`${rotuloMes(mes)}${a.nome ? '  ·  ' + a.nome : ''}`), M, 21);
+    doc.text(lim(`${rotuloPeriodo(mes)}${a.nome ? '  ·  ' + a.nome : ''}`), M, 21);
     doc.text(`Emitido em ${new Date().toLocaleDateString('pt-BR')}`, W - M, 15, { align: 'right' });
     y = 28;
   };
@@ -359,30 +364,71 @@ function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
   };
   cabecalho();
   // caixas de resumo
-  const caixas: [string, string][] = [['Dias trabalhados', String(t.dias)], ['KM rodados', `${nf.format(t.km)} km`], ['Tempo trabalhado', fmtTempo(t.min)]];
-  if (t.outros) caixas.push(['Sem trabalho', String(t.outros)]);
+  const umDia = mes.length === 10 && regs.length === 1 ? regs[0] : null;
+  const caixas: [string, string][] = umDia
+    ? (umDia.status !== 'TRABALHADO' ? [['Situação', umDia.status]]
+      : [['KM rodados', `${nf.format(t.km)} km`], ['Hodômetro', `${umDia.kmIni != null ? nf.format(umDia.kmIni) : '-'} > ${umDia.kmFim != null ? nf.format(umDia.kmFim) : '-'}`],
+         ['Horário', `${umDia.horaIni || '-'} às ${umDia.horaFim || '-'}`], ['Tempo trabalhado', fmtTempo(t.min)], ['Locais visitados', String(visitasDe(umDia).length)]])
+    : [['Dias trabalhados', String(t.dias)], ['KM rodados', `${nf.format(t.km)} km`], ['Tempo trabalhado', fmtTempo(t.min)]];
+  if (!umDia && t.outros) caixas.push(['Sem trabalho', String(t.outros)]);
   caixas.forEach(([r, v], i) => {
     const x = M + i * 52;
     doc.setDrawColor(...LINE); doc.setFillColor(255, 255, 255); doc.rect(x, y, 48, 16, 'FD');
     doc.setFillColor(...ACC); doc.rect(x, y, 48, 1.2, 'F');
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUT); doc.text(r.toUpperCase(), x + 3, y + 6);
-    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(...INK); doc.text(v, x + 3, y + 13);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(v.length > 14 ? 11.5 : 14); doc.setTextColor(...INK); doc.text(lim(v), x + 3, y + 13);
   });
   y += 22;
   cabTabela();
 
-  const linhaTabela = (cel: string[], negrito: boolean, fundo: number[] | null) => {
+  /**
+   * Coluna de locais: um local por linha, nome em negrito e motivo em cinza ao lado
+   * (ou na linha de baixo, recuado, quando não cabe). Devolve as linhas já posicionadas.
+   */
+  type Peca = { t: string; neg: boolean; cinza: boolean; dx: number; ln: number };
+  const LH = 4;
+  const layoutVisitas = (vs: Visita[], w: number): { pecas: Peca[]; linhas: number } => {
+    const pecas: Peca[] = []; let ln = 0;
+    for (const v of vs) {
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(9);
+      const nome = doc.splitTextToSize(lim(v.local), w) as string[];
+      const mot = v.motivo ? lim(v.motivo) : '';
+      nome.forEach((t, i) => pecas.push({ t, neg: true, cinza: false, dx: 0, ln: ln + i }));
+      const larg = doc.getTextWidth(nome[nome.length - 1]);
+      ln += nome.length - 1;
+      if (mot) {
+        doc.setFont('helvetica', 'normal');
+        const sep = '  ' + mot;
+        if (larg + doc.getTextWidth(sep) <= w) pecas.push({ t: sep, neg: false, cinza: true, dx: larg, ln });
+        else (doc.splitTextToSize(mot, w - 4) as string[]).forEach(t => { ln++; pecas.push({ t, neg: false, cinza: true, dx: 4, ln }); });
+      }
+      ln++;
+    }
+    return { pecas, linhas: Math.max(1, ln) };
+  };
+  const linhaTabela = (cel: (string | Visita[])[], negrito: boolean, fundo: number[] | null) => {
     doc.setFont('helvetica', negrito ? 'bold' : 'normal'); doc.setFontSize(9);
-    const partes = cel.map((c, i) => (i === 7 ? doc.splitTextToSize(lim(c), COLS[7][1] - 4) : [lim(c)]));
-    const h = Math.max(7, partes[7].length * 4 + 3);
+    const loc = cel[7];
+    const lay = Array.isArray(loc) ? layoutVisitas(loc, COLS[7][1] - 4) : null;
+    if (!lay) doc.setFont('helvetica', negrito ? 'bold' : 'normal');
+    const partes = cel.map((c, i) => (i === 7 ? (lay ? [] : doc.splitTextToSize(lim(c as string), COLS[7][1] - 4)) : [lim(c as string)]));
+    const nLin = lay ? lay.linhas : partes[7].length;
+    const h = Math.max(7, nLin * LH + 3.2);
     if (y + h > H - 22) { doc.addPage(); cabecalho(); cabTabela(); doc.setFont('helvetica', negrito ? 'bold' : 'normal'); doc.setFontSize(9); }
     if (fundo) { doc.setFillColor(...fundo); doc.rect(M, y, W - 2 * M, h, 'F'); }
     doc.setDrawColor(...LINE); doc.line(M, y + h, W - M, y + h);
     doc.setTextColor(...INK);
     let x = M;
+    doc.setFont('helvetica', negrito ? 'bold' : 'normal'); doc.setFontSize(9);
     COLS.forEach(([, w, al], i) => {
       const tx = al === 'r' ? x + w - 2 : al === 'c' ? x + w / 2 : x + 2;
-      doc.text(partes[i], tx, y + 4.8, { align: al === 'r' ? 'right' : al === 'c' ? 'center' : 'left', lineHeightFactor: 1.25 });
+      if (i === 7 && lay) {
+        for (const pc of lay.pecas) {
+          doc.setFont('helvetica', pc.neg ? 'bold' : 'normal'); doc.setTextColor(...(pc.cinza ? MUT : INK));
+          doc.text(pc.t, tx + pc.dx, y + 4.8 + pc.ln * LH);
+        }
+        doc.setTextColor(...INK);
+      } else doc.text(partes[i], tx, y + 4.8, { align: al === 'r' ? 'right' : al === 'c' ? 'center' : 'left', lineHeightFactor: 1.25 });
       x += w;
     });
     y += h;
@@ -391,10 +437,10 @@ function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
     const z = i % 2 === 1 ? [246, 246, 244] : null;
     if (r.status !== 'TRABALHADO') { linhaTabela([fmtDia(r.dia), '', '', '', '', '', '', r.status], false, z); return; }
     const kt = kmTotal(r);
-    const vis = visitasDe(r).map(v => (v.motivo ? `${v.local} - ${v.motivo}` : v.local)).join('; ');
-    linhaTabela([fmtDia(r.dia), r.kmIni != null ? nf.format(r.kmIni) : '-', r.kmFim != null ? nf.format(r.kmFim) : '-', kt != null ? nf.format(kt) : '-', r.horaIni || '-', r.horaFim || '-', fmtTempo(tempoReg(r)), vis], false, z);
+    const vis = visitasDe(r);
+    linhaTabela([fmtDia(r.dia), r.kmIni != null ? nf.format(r.kmIni) : '-', r.kmFim != null ? nf.format(r.kmFim) : '-', kt != null ? nf.format(kt) : '-', r.horaIni || '-', r.horaFim || '-', fmtTempo(tempoReg(r)), vis.length ? vis : '-'], false, z);
   });
-  linhaTabela(['Total', '', '', nf.format(t.km), '', '', fmtTempo(t.min), `${t.dias} ${t.dias === 1 ? 'dia trabalhado' : 'dias trabalhados'}`], true, [238, 238, 234]);
+  if (!umDia) linhaTabela(['Total', '', '', nf.format(t.km), '', '', fmtTempo(t.min), `${t.dias} ${t.dias === 1 ? 'dia trabalhado' : 'dias trabalhados'}`], true, [238, 238, 234]);
 
   // assinatura
   const as = linhasAssinatura(a);
@@ -409,7 +455,7 @@ function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
   for (let i = 1; i <= n; i++) {
     doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUT);
     doc.text(`Página ${i} de ${n}`, W - M, H - 8, { align: 'right' });
-    doc.text(lim(`Relatório Diário de Campo · ${rotuloMes(mes)}`), M, H - 8);
+    doc.text(lim(`Relatório Diário de Campo · ${rotuloPeriodo(mes)}`), M, H - 8);
   }
   return doc.output('blob');
 }
@@ -806,131 +852,156 @@ function Historico({ db, editar, excluir }: { db: Db; editar: (r: Registro) => v
 /* ===================== Aba Exportar ===================== */
 function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avisar: (t: string) => void }) {
   const meses = useMemo(() => { const s = new Set(db.registros.map(r => r.dia.slice(0, 7))); s.add(hojeISO().slice(0, 7)); return [...s].sort().reverse(); }, [db]);
+  const ultimoDia = useMemo(() => [...db.registros].sort((a, b) => b.dia.localeCompare(a.dia))[0]?.dia || hojeISO(), [db]);
+  // período do envio: um dia (yyyy-mm-dd) ou o mês inteiro (yyyy-mm). Os geradores filtram por "começa com".
+  const [modo, setModo] = useState<'dia' | 'mes'>('mes');
   const [mes, setMes] = useState(hojeISO().slice(0, 7));
-  const regsMes = ordenar(db.registros.filter(r => r.dia.startsWith(mes)));
+  const [dia, setDia] = useState(ultimoDia);
+  const per = modo === 'dia' ? dia : mes;
+  const rot = rotuloPeriodo(per);
+  const regsPer = ordenar(db.registros.filter(r => r.dia.startsWith(per)));
+  const tot = totaisMes(regsPer);
   const todosMeses = [...new Set(db.registros.map(r => r.dia.slice(0, 7)))].sort();
-  const [y, m] = mes.split('-');
-  const assunto = `Relatório Diário ${m}/${y}`;
-  const corpo = `Olá,\n\nSegue o Relatório Diário de Campo de ${rotuloMes(mes)} (${regsMes.length} registros).\n\nO arquivo .xlsx vai anexado.\n\nAtenciosamente.`;
+  const assunto = modo === 'dia' ? `Relatório Diário ${dataBR(dia)}` : `Relatório Diário ${mes.slice(5)}/${mes.slice(0, 4)}`;
+  const assin = db.config.assinatura;
+  const nPdf = nomeArquivo([per], 'pdf'), nXlsx = nomeArquivo([per], 'xlsx');
 
   const tentar = async (fn: () => any) => { try { await fn(); } catch (e: any) { avisar(e.message || 'Falha ao gerar o arquivo.'); } };
-  const vazio = () => { if (!regsMes.length) { avisar(`Sem registros em ${rotuloMes(mes)}.`); return true; } return false; };
+  const vazio = () => { if (!regsPer.length) { avisar(modo === 'dia' ? `Sem registro em ${dataBR(dia)}.` : `Sem registros em ${rot}.`); return true; } return false; };
+  const semShare = (oQue: string) => abrir({ titulo: 'Compartilhar indisponível',
+    texto: `Este navegador não abre o menu Compartilhar com arquivos. ${oQue} foi baixado: anexe pelo app de e-mail ou WhatsApp. No iPhone, abra o app pelo ícone da Tela de Início ou pelo Safari.`, acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
 
-  async function compartilhar(textoExtra?: string) {
-    if (vazio()) return;
-    tentar(async () => {
-      const blob = gerarXlsx(db.registros, [mes]);
-      const r = await compartilharArquivo(blob, nomeArquivo([mes], 'xlsx'), assunto, textoExtra);
-      if (r === 'indisponivel') abrir({ titulo: 'Compartilhar indisponível', texto: 'Este navegador não permite enviar arquivos pelo menu Compartilhar. Use "Baixar .xlsx" e anexe o arquivo pelo app de e-mail. No iPhone, abra o app pelo Safari ou pela Tela de Início.', acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
-    });
+  /** Envia arquivos pelo menu Compartilhar do iPhone (WhatsApp, Mail, Gmail...). Sem suporte, baixa o 1º arquivo. */
+  async function enviar(arqs: [Blob, string][], texto?: string) {
+    const r = await compartilharArquivos(arqs, assunto, texto);
+    if (r === 'indisponivel') { await baixar(arqs[0][0], arqs[0][1]); semShare(arqs[0][1]); }
   }
-  const assin = db.config.assinatura;
-  const nomePdf = () => nomeArquivo([mes], 'pdf');
-  /** PDF + planilha pelo menu Compartilhar (no iPhone: Mail/Gmail recebem os dois anexos). */
-  async function enviarAnexos() {
-    if (vazio()) return;
-    tentar(async () => {
-      const r = await compartilharArquivos([[gerarPdf(db.registros, mes, assin), nomePdf()], [gerarXlsx(db.registros, [mes]), nomeArquivo([mes], 'xlsx')]],
-        assunto, gerarTextoEmail(db.registros, mes, assin));
-      if (r === 'indisponivel') abrir({ titulo: 'Compartilhar indisponível', texto: 'Este navegador não permite enviar arquivos pelo menu Compartilhar. Use "Baixar PDF" e "Baixar .xlsx" e anexe pelo app de e-mail.', acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
-    });
-  }
+  const enviarPdf = () => { if (!vazio()) tentar(() => enviar([[gerarPdf(db.registros, per, assin), nPdf]])); };
+  const enviarXlsx = () => { if (!vazio()) tentar(() => enviar([[gerarXlsx(db.registros, [per]), nXlsx]])); };
+  const enviarAnexos = () => { if (!vazio()) tentar(() => enviar([[gerarPdf(db.registros, per, assin), nPdf], [gerarXlsx(db.registros, [per]), nXlsx]], gerarTextoEmail(db.registros, per, assin))); };
+
   function email() {
     if (vazio()) return;
     const para = db.config.email;
     const mailto = (corpo: string) => `mailto:${encodeURIComponent(para)}?subject=${encodeURIComponent(assunto)}${corpo ? '&body=' + encodeURIComponent(corpo) : ''}`;
-    abrir({ titulo: 'Enviar por e-mail',
-      texto: `Recomendado: "PDF + planilha" anexa o relatório em PDF (tabela formatada, pronto para imprimir) e o .xlsx. Escolha Mail ou Gmail no menu${para ? ` e envie para ${para}` : ''}.\n\nPara a tabela aparecer no corpo do e-mail: "Copiar e-mail em tabela" e depois cole no e-mail.`,
+    abrir({ titulo: `E-mail · ${rot}`,
+      texto: `"PDF + planilha" abre o menu Compartilhar com os dois arquivos: escolha Mail ou Gmail${para ? ` e envie para ${para}` : ''}.\n\n"Copiar e-mail em tabela" copia o corpo formatado para você colar no e-mail.`,
       acoes: [
         { rotulo: 'PDF + planilha anexados', tom: 'p', fazer: enviarAnexos },
+        { rotulo: 'Só o PDF', fazer: enviarPdf },
         { rotulo: 'Copiar e-mail em tabela', fazer: async () => {
             try {
-              const tipo = await copiarHtml(gerarHtmlEmail(db.registros, mes, assin), gerarTextoEmail(db.registros, mes, assin));
+              const tipo = await copiarHtml(gerarHtmlEmail(db.registros, per, assin), gerarTextoEmail(db.registros, per, assin));
               abrir({ titulo: tipo === 'html' ? 'E-mail copiado' : 'Texto copiado',
-                texto: tipo === 'html' ? 'Abra o e-mail, toque no corpo da mensagem e escolha Colar. A tabela aparece formatada. Depois anexe a planilha, se quiser.' : 'Este navegador copiou só o texto (sem a tabela). Abra o e-mail e cole no corpo.',
+                texto: tipo === 'html' ? 'Abra o e-mail, toque no corpo da mensagem e escolha Colar. A tabela aparece formatada.' : 'Este navegador copiou só o texto (sem a tabela). Abra o e-mail e cole no corpo.',
                 acoes: [{ rotulo: 'Abrir e-mail', tom: 'p', fazer: () => { window.location.href = mailto(''); } }, { rotulo: 'Fechar' }] });
             } catch (e) { avisar('Não foi possível copiar neste navegador.'); }
           } },
-        { rotulo: 'Abrir e-mail só com texto', fazer: () => { window.location.href = mailto(gerarTextoEmail(db.registros, mes, assin)); } },
+        { rotulo: 'Abrir e-mail só com texto', fazer: () => { window.location.href = mailto(gerarTextoEmail(db.registros, per, assin)); } },
         { rotulo: 'Cancelar' },
       ] });
   }
-  /** Resumo do mês em texto para o WhatsApp (negrito com *asteriscos*, formatação do próprio WhatsApp). */
+  /** Resumo em texto para o WhatsApp (negrito com *asteriscos*, formatação do próprio WhatsApp). */
   function resumoTexto(): string {
-    const trab = regsMes.filter(r => r.status === 'TRABALHADO');
-    const km = trab.reduce((s, r) => s + (kmTotal(r) || 0), 0);
-    const mn = trab.reduce((s, r) => s + (tempoReg(r) || 0), 0);
-    const linhas = regsMes.map(r => {
+    const linhas = regsPer.map(r => {
       const d = `${r.dia.slice(8)}/${r.dia.slice(5, 7)}`;
       if (r.status !== 'TRABALHADO') return `${d} — ${r.status}`;
       const kt = kmTotal(r);
-      return `${d} — ${kt != null ? nf.format(kt) + ' km' : '–'} · ${fmtTempo(tempoReg(r))}${r.locais ? ' — ' + r.locais : ''}`;
+      const vis = visitasDe(r).map(v => (v.motivo ? `${v.local} (${v.motivo})` : v.local)).join(', ');
+      return `${d} — ${kt != null ? nf.format(kt) + ' km' : '–'} · ${fmtTempo(tempoReg(r))}${vis ? ' — ' + vis : ''}`;
     });
-    return [`*Relatório Diário — ${rotuloMes(mes)}*`, `Dias trabalhados: ${trab.length}`, `KM total: ${nf.format(km)} km`, `Tempo total: ${fmtTempo(mn)}`, '', ...linhas].join('\n');
+    return [`*Relatório Diário — ${rot}*`, ...(modo === 'mes' ? [`Dias trabalhados: ${tot.dias}`] : []), `KM total: ${nf.format(tot.km)} km`, `Tempo total: ${fmtTempo(tot.min)}`, '', ...linhas].join('\n');
   }
   function whatsapp() {
     if (vazio()) return;
-    // número salvo em Config → wa.me/55DDDNUMERO; sem número, o WhatsApp pede o contato
     let num = (db.config.whatsapp || '').replace(/\D/g, '');
     if (num && num.length <= 11) num = '55' + num;
     const link = `https://wa.me/${num}?text=${encodeURIComponent(resumoTexto())}`;
-    abrir({ titulo: 'Enviar pelo WhatsApp',
-      texto: `Arquivo: abre o menu Compartilhar com o .xlsx anexado — escolha WhatsApp e o contato.\n\nResumo: manda o texto do mês (totais e dia a dia) direto na conversa${num ? ` com ${db.config.whatsapp}` : ''}.`,
+    abrir({ titulo: `WhatsApp · ${rot}`,
+      texto: `PDF ou planilha: abre o menu Compartilhar — escolha WhatsApp e o contato.\n\nResumo em texto: abre a conversa${num ? ` com ${db.config.whatsapp}` : ''} com o texto pronto.`,
       acoes: [
-        { rotulo: 'Enviar arquivo .xlsx', tom: 'p', fazer: () => compartilhar(`Relatório Diário ${rotuloMes(mes)}`) },
+        { rotulo: 'Enviar PDF', tom: 'p', fazer: enviarPdf },
+        { rotulo: 'Enviar planilha .xlsx', fazer: enviarXlsx },
         { rotulo: 'Enviar resumo em texto', fazer: () => { const w = window.open(link, '_blank'); if (!w) window.location.href = link; } },
         { rotulo: 'Cancelar' },
       ] });
   }
   async function copiarCsv() {
     if (vazio()) return;
-    try { await navigator.clipboard.writeText(gerarCsvTexto(db.registros, mes)); avisar('CSV copiado. Cole numa planilha.'); }
+    try { await navigator.clipboard.writeText(gerarCsvTexto(db.registros, per)); avisar('CSV copiado. Cole numa planilha.'); }
     catch (e) { avisar('Não foi possível copiar neste navegador.'); }
   }
 
   return (
     <div className="space-y-5">
-      <div><label className="lbl" htmlFor="e-mes">Mês do relatório</label>
-        <select id="e-mes" className="fld" value={mes} onChange={e => setMes(e.target.value)}>{meses.map(k => <option key={k} value={k}>{rotuloMes(k)}</option>)}</select></div>
+      {/* 1. período */}
+      <div role="radiogroup" aria-label="Período do relatório" className="grid grid-cols-2 gap-1 p-1 rounded-2xl" style={{ background: 'var(--card)' }}>
+        {([['dia', 'Um dia'], ['mes', 'Mês completo']] as ['dia' | 'mes', string][]).map(([k, r]) => (
+          <button key={k} role="radio" aria-checked={modo === k} onClick={() => setModo(k)}
+            className="min-h-[44px] rounded-xl font-semibold"
+            style={modo === k ? { background: 'var(--bg)', color: 'var(--ink)', boxShadow: '0 1px 3px rgba(0,0,0,.15)' } : { color: 'var(--mut)' }}>{r}</button>
+        ))}
+      </div>
+      {modo === 'dia' ? (
+        <div><label className="lbl" htmlFor="e-dia">Dia do relatório</label>
+          <input id="e-dia" className="fld" type="date" value={dia} onChange={e => setDia(e.target.value || ultimoDia)} /></div>
+      ) : (
+        <div><label className="lbl" htmlFor="e-mes">Mês do relatório</label>
+          <select id="e-mes" className="fld" value={mes} onChange={e => setMes(e.target.value)}>{meses.map(k => <option key={k} value={k}>{rotuloMes(k)}</option>)}</select></div>
+      )}
+      <p role="status" className="text-[0.9rem] -mt-2" style={{ color: 'var(--mut)' }}>
+        {regsPer.length
+          ? <><b style={{ color: 'var(--ink)' }}>{rot}</b> · {modo === 'mes' ? `${tot.dias} ${tot.dias === 1 ? 'dia' : 'dias'} · ` : ''}{nf.format(tot.km)} km · {fmtTempo(tot.min)}</>
+          : (modo === 'dia' ? `Nenhum registro em ${dataBR(dia)}.` : `Nenhum registro em ${rot}.`)}
+      </p>
 
+      {/* 2. enviar */}
       <div className="grid gap-2">
-        <button className="btn btn-p" onClick={() => !vazio() && tentar(() => baixar(gerarXlsx(db.registros, [mes]), nomeArquivo([mes], 'xlsx')))}><Ic d={IC.exp} size={20} />Baixar .xlsx de {rotuloMes(mes)}</button>
-        <button className="btn" onClick={whatsapp} style={{ background: '#25d366', borderColor: '#25d366', color: '#06301a' }}>
-          <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3.9 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.5-.3Z"/></svg>
-          Enviar pelo WhatsApp</button>
+        <button className="btn btn-p text-[1.05rem]" onClick={enviarPdf} disabled={!regsPer.length}><Ic d={IC.exp} size={20} />Enviar PDF</button>
         <div className="grid grid-cols-2 gap-2">
-          <button className="btn" onClick={() => compartilhar()}>Compartilhar</button>
-          <button className="btn" onClick={email}>Enviar por e-mail</button>
+          <button className="btn" onClick={whatsapp} disabled={!regsPer.length} style={{ background: '#25d366', borderColor: '#25d366', color: '#06301a' }}>
+            <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M12 2a10 10 0 0 0-8.6 15.1L2 22l5-1.3A10 10 0 1 0 12 2Zm0 18.2c-1.5 0-3-.4-4.3-1.2l-.3-.2-3 .8.8-2.9-.2-.3A8.2 8.2 0 1 1 12 20.2Zm4.5-6.1c-.2-.1-1.5-.7-1.7-.8-.2-.1-.4-.1-.6.1l-.8 1c-.1.2-.3.2-.5.1a6.7 6.7 0 0 1-3.3-2.9c-.3-.4.2-.4.7-1.4.1-.2 0-.3 0-.4l-.8-1.8c-.2-.5-.4-.4-.6-.4h-.5c-.2 0-.4.1-.6.3-.2.2-.8.8-.8 2s.8 2.3.9 2.5c.1.2 1.6 2.5 4 3.5 1.5.6 2 .7 2.8.6.4-.1 1.5-.6 1.7-1.2.2-.6.2-1.1.1-1.2l-.5-.3Z"/></svg>
+            WhatsApp</button>
+          <button className="btn" onClick={email} disabled={!regsPer.length}>E-mail</button>
         </div>
-        <button className="btn" onClick={() => !vazio() && tentar(() => baixar(gerarPdf(db.registros, mes, assin), nomePdf()))}>Baixar PDF de {rotuloMes(mes)}</button>
-        <button className="btn" disabled={!todosMeses.length} onClick={() => tentar(() => baixar(gerarXlsx(db.registros, todosMeses), nomeArquivo(todosMeses, 'xlsx')))}>Baixar .xlsx completo ({todosMeses.length} {todosMeses.length === 1 ? 'aba' : 'abas'}, uma por mês)</button>
         <div className="grid grid-cols-2 gap-2">
-          <button className="btn" onClick={() => !vazio() && tentar(() => baixar(new Blob(['﻿' + gerarCsvTexto(db.registros, mes)], { type: 'text/csv;charset=utf-8' }), nomeArquivo([mes], 'csv')))}>Baixar CSV</button>
-          <button className="btn" onClick={copiarCsv}>Copiar CSV</button>
+          <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(gerarPdf(db.registros, per, assin), nPdf))}>Baixar PDF</button>
+          <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(gerarXlsx(db.registros, [per]), nXlsx))}>Baixar .xlsx</button>
         </div>
+        <details className="sec">
+          <summary className="font-semibold cursor-pointer min-h-[32px]">Mais opções</summary>
+          <div className="grid gap-2 mt-3">
+            <button className="btn" onClick={enviarXlsx} disabled={!regsPer.length}>Compartilhar planilha .xlsx</button>
+            <div className="grid grid-cols-2 gap-2">
+              <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(new Blob(['﻿' + gerarCsvTexto(db.registros, per)], { type: 'text/csv;charset=utf-8' }), nomeArquivo([per], 'csv')))}>Baixar CSV</button>
+              <button className="btn" onClick={copiarCsv} disabled={!regsPer.length}>Copiar CSV</button>
+            </div>
+            <button className="btn" disabled={!todosMeses.length} onClick={() => tentar(() => baixar(gerarXlsx(db.registros, todosMeses), nomeArquivo(todosMeses, 'xlsx')))}>Planilha do ano todo ({todosMeses.length} {todosMeses.length === 1 ? 'aba' : 'abas'}, uma por mês)</button>
+          </div>
+        </details>
       </div>
 
-      {regsMes.length > 0 && (
+      {regsPer.length > 0 && (
         <details className="sec">
           <summary className="font-semibold cursor-pointer min-h-[32px]">Prévia do e-mail em tabela</summary>
           {!assin.nome && <p className="text-[0.85rem] mt-2" style={{ color: 'var(--mut)' }}>Preencha sua assinatura em Config → Assinatura.</p>}
           {/* HTML gerado por nós, com todos os valores escapados (escH) */}
-          <div className="scroll mt-3 rounded-xl p-3" style={{ background: '#ffffff', color: '#1a1a1a' }} dangerouslySetInnerHTML={{ __html: gerarHtmlEmail(db.registros, mes, assin) }} />
+          <div className="scroll mt-3 rounded-xl p-3" style={{ background: '#ffffff', color: '#1a1a1a' }} dangerouslySetInnerHTML={{ __html: gerarHtmlEmail(db.registros, per, assin) }} />
         </details>
       )}
 
       <section aria-labelledby="prev-t">
         <div className="flex items-end justify-between pb-2 mb-2" style={{ borderBottom: '2px solid var(--ink)' }}>
-          <h2 id="prev-t" className="disp text-[1.6rem]">{nomeAba(mes)}</h2>
-          <span className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>{regsMes.length} linhas</span>
+          <h2 id="prev-t" className="disp text-[1.6rem]">{nomeAba(per)}</h2>
+          <span className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>{regsPer.length} {regsPer.length === 1 ? 'linha' : 'linhas'}</span>
         </div>
-        {regsMes.length ? (
+        {regsPer.length ? (
           <div className="scroll"><table className="prev">
             <thead><tr>{CABECALHO.map(h => <th key={h}>{h}</th>)}</tr></thead>
-            <tbody>{regsMes.map(r => { const l = linhaPlanilha(r); return (
+            <tbody>{regsPer.map(r => { const l = linhaPlanilha(r); return (
               <tr key={r.dia}>{l.map((v, i) => <td key={i} className={i > 0 && i < 7 ? 'n' : ''} style={i === 7 ? { minWidth: '14rem' } : undefined}>{typeof v === 'number' ? nf.format(v) : v}</td>)}</tr>); })}</tbody>
           </table></div>
-        ) : <p className="sec text-[0.9rem]" style={{ color: 'var(--mut)' }}>Sem registros neste mês.</p>}
+        ) : <p className="sec text-[0.9rem]" style={{ color: 'var(--mut)' }}>Sem registros neste período.</p>}
       </section>
     </div>
   );

@@ -5,7 +5,7 @@
 <title>Relatório Diário de Campo</title>
 <meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
 <!-- Versão do app: aumente a cada publicação no GitHub para o botão "Verificar atualizações" detectar -->
-<meta name="app-version" content="1.1.1">
+<meta name="app-version" content="1.2.0">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- PWA / iOS -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -79,11 +79,15 @@ interface Registro {
   kmFim: number | null;
   horaIni: string;        // HH:MM
   horaFim: string;        // HH:MM
-  locais: string;
+  locais: string;         // texto "Local (motivo), Local (motivo)" — usado na planilha
+  visitas?: Visita[];     // locais visitados com o motivo de cada um (v1.2+)
   status: Status;
   atualizado: number;     // carimbo de quando foi salvo
 }
-interface Config { email: string; whatsapp: string; ultimoBackup: number | null }
+interface Visita { local: string; motivo: string }
+interface Assinatura { nome: string; cargo: string; empresa: string; email: string; telefone: string }
+interface Config { email: string; whatsapp: string; ultimoBackup: number | null; locaisCadastro: string[]; assinatura: Assinatura }
+const ASSIN_VAZIA: Assinatura = { nome: '', cargo: '', empresa: '', email: '', telefone: '' };
 interface Db { versao: 1; registros: Registro[]; config: Config }
 
 const CHAVE = 'relatorio-diario-v1';
@@ -104,6 +108,7 @@ function normalizar(r: any): Registro {
     horaIni: typeof r.horaIni === 'string' ? r.horaIni : '',
     horaFim: typeof r.horaFim === 'string' ? r.horaFim : '',
     locais: typeof r.locais === 'string' ? r.locais : '',
+    visitas: Array.isArray(r.visitas) ? r.visitas.filter((v: any) => v && typeof v.local === 'string').map((v: any) => ({ local: v.local, motivo: typeof v.motivo === 'string' ? v.motivo : '' })) : undefined,
     atualizado: typeof r.atualizado === 'number' ? r.atualizado : Date.now(),
   };
 }
@@ -114,11 +119,45 @@ function carregar(): Db {
       const d = JSON.parse(raw);
       if (Array.isArray(d.registros)) {
         return { versao: 1, registros: d.registros.filter(regValido).map(normalizar),
-          config: { email: d.config?.email || '', whatsapp: d.config?.whatsapp || '', ultimoBackup: d.config?.ultimoBackup ?? null } };
+          config: normConfig(d.config) };
       }
     }
   } catch (e) {}
-  return { versao: 1, registros: [], config: { email: '', whatsapp: '', ultimoBackup: null } };
+  return { versao: 1, registros: [], config: normConfig({}) };
+}
+function normConfig(c: any): Config {
+  c = c || {};
+  return {
+    email: c.email || '', whatsapp: c.whatsapp || '', ultimoBackup: c.ultimoBackup ?? null,
+    locaisCadastro: Array.isArray(c.locaisCadastro) ? c.locaisCadastro.filter((x: any) => typeof x === 'string' && x.trim()) : [],
+    assinatura: { ...ASSIN_VAZIA, ...(c.assinatura || {}) },
+  };
+}
+
+/* ===================== Locais e motivos ===================== */
+/** "Faz. Água Clara (diesel), Isabel" → [{local:'Faz. Água Clara', motivo:'diesel'}, {local:'Isabel', motivo:''}]
+ *  Usado para converter registros antigos (só texto) para o formato Local + Motivo. Vírgulas dentro de () são preservadas. */
+function visitasDeTexto(txt: string): Visita[] {
+  const partes: string[] = []; let atual = '', nivel = 0;
+  for (const ch of txt || '') {
+    if (ch === '(') nivel++; if (ch === ')') nivel = Math.max(0, nivel - 1);
+    if (ch === ',' && nivel === 0) { partes.push(atual); atual = ''; } else atual += ch;
+  }
+  partes.push(atual);
+  return partes.map(p => p.trim()).filter(Boolean).map(p => {
+    const m = p.match(/^(.*?)\s*\((.*)\)\s*$/);
+    return m ? { local: m[1].trim(), motivo: m[2].trim() } : { local: p, motivo: '' };
+  });
+}
+function textoDeVisitas(v: Visita[]): string {
+  return v.filter(x => x.local.trim()).map(x => x.motivo.trim() ? `${x.local.trim()} (${x.motivo.trim()})` : x.local.trim()).join(', ');
+}
+function visitasDe(r: Registro): Visita[] { return r.visitas && r.visitas.length ? r.visitas : visitasDeTexto(r.status === 'TRABALHADO' ? r.locais : ''); }
+/** Junta nomes sem repetir (ignora maiúsculas e acentos) e ordena em ordem alfabética pt-BR. */
+function unirLocais(...listas: string[][]): string[] {
+  const m = new Map<string, string>();
+  for (const l of listas) for (const n of l) { const t = n.trim(); if (t && !m.has(semAcento(t))) m.set(semAcento(t), t); }
+  return [...m.values()].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 }
 function gravar(d: Db): boolean {
   try { localStorage.setItem(CHAVE, JSON.stringify(d)); return true; } catch (e) { return false; }
@@ -225,6 +264,167 @@ function gerarCsvTexto(regs: Registro[], chave: string): string {
   // ponto e vírgula: separador que o Excel em português abre direto em colunas
   return [CABECALHO, ...linhas].map(l => l.map(esc).join(';')).join('\r\n');
 }
+/* ===================== Relatório para e-mail (HTML) e PDF ===================== */
+function escH(v: any): string { return String(v).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' } as any)[c]); }
+interface Totais { dias: number; km: number; min: number; outros: number }
+function totaisMes(regs: Registro[]): Totais {
+  const t = regs.filter(r => r.status === 'TRABALHADO');
+  return { dias: t.length, km: t.reduce((s, r) => s + (kmTotal(r) || 0), 0), min: t.reduce((s, r) => s + (tempoReg(r) || 0), 0), outros: regs.length - t.length };
+}
+function linhasAssinatura(a: Assinatura): string[] { return [a.nome, [a.cargo, a.empresa].filter(Boolean).join(' · '), [a.telefone, a.email].filter(Boolean).join(' · ')].filter(Boolean); }
+
+/**
+ * Corpo de e-mail em HTML com estilos inline e tabelas (o formato que Gmail, Apple Mail e Outlook
+ * exibem igual). Vai para a área de transferência; o usuário cola no corpo do e-mail.
+ */
+function gerarHtmlEmail(regsTodos: Registro[], mes: string, a: Assinatura): string {
+  const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
+  const t = totaisMes(regs);
+  const F = "font-family:Arial,Helvetica,sans-serif;";
+  const th = (x: string, al = 'left') => `<th style="${F}font-size:12px;font-weight:bold;color:#ffffff;background:#222222;padding:8px 10px;text-align:${al};white-space:nowrap;border:1px solid #222222">${x}</th>`;
+  const td = (x: string, al = 'left', z = false, extra = '') => `<td style="${F}font-size:13px;color:#1a1a1a;padding:7px 10px;text-align:${al};vertical-align:top;border:1px solid #e1e1e1;${z ? 'background:#f6f6f4;' : ''}${extra}">${x}</td>`;
+  const linhas = regs.map((r, i) => {
+    const z = i % 2 === 1;
+    const d = `${escH(fmtDia(r.dia))}`;
+    if (r.status !== 'TRABALHADO') return `<tr>${td(d, 'left', z, 'white-space:nowrap;')}${td(`<b style="color:#8a8a8a">${escH(r.status)}</b>`, 'left', z, '')}${td('', 'left', z)}${td('', 'left', z)}${td('', 'left', z)}</tr>`;
+    const vis = visitasDe(r).map(v => `<b>${escH(v.local)}</b>${v.motivo ? ` <span style="color:#666666">— ${escH(v.motivo)}</span>` : ''}`).join('<br>') || '—';
+    const kt = kmTotal(r);
+    return `<tr>${td(d, 'left', z, 'white-space:nowrap;')}${td(`${escH(r.kmIni != null ? nf.format(r.kmIni) : '–')} → ${escH(r.kmFim != null ? nf.format(r.kmFim) : '–')}`, 'left', z, 'white-space:nowrap;')}${td(`<b>${kt != null ? escH(nf.format(kt)) : '–'}</b>`, 'right', z, 'white-space:nowrap;')}${td(`${escH(r.horaIni || '–')}–${escH(r.horaFim || '–')}<br><span style="color:#666666">${escH(fmtTempo(tempoReg(r)))}</span>`, 'left', z, 'white-space:nowrap;')}${td(vis, 'left', z)}</tr>`;
+  }).join('');
+  const caixa = (rot: string, val: string) => `<td style="${F}padding:10px 14px;border:1px solid #e1e1e1;border-top:3px solid #ff4a1c;background:#ffffff"><div style="font-size:11px;color:#666666;text-transform:uppercase;letter-spacing:.5px">${rot}</div><div style="font-size:20px;font-weight:bold;color:#1a1a1a;margin-top:2px">${val}</div></td>`;
+  const assin = linhasAssinatura(a).map((l, i) => `<div style="${F}font-size:${i === 0 ? 14 : 12}px;${i === 0 ? 'font-weight:bold;color:#1a1a1a' : 'color:#555555'}">${escH(l)}</div>`).join('');
+  return `<div style="${F}color:#1a1a1a;max-width:760px">
+<p style="${F}font-size:14px;margin:0 0 12px">Olá,</p>
+<p style="${F}font-size:14px;margin:0 0 16px">Segue o <b>Relatório Diário de Campo de ${escH(rotuloMes(mes))}</b>.</p>
+<table role="presentation" cellspacing="0" cellpadding="0" style="border-collapse:separate;border-spacing:8px 0;margin:0 -8px 16px"><tr>${caixa('Dias trabalhados', String(t.dias))}${caixa('KM rodados', escH(nf.format(t.km)) + ' km')}${caixa('Tempo trabalhado', escH(fmtTempo(t.min)))}${t.outros ? caixa('Sem trabalho', String(t.outros)) : ''}</tr></table>
+<table cellspacing="0" cellpadding="0" style="border-collapse:collapse;width:100%">
+<thead><tr>${th('Dia')}${th('KM (inicial → final)')}${th('KM total', 'right')}${th('Horário / tempo')}${th('Locais e motivo da visita')}</tr></thead>
+<tbody>${linhas}
+<tr>${td('<b>Total</b>', 'left', false, 'background:#eeeeea;')}${td('', 'left', false, 'background:#eeeeea;')}${td(`<b>${escH(nf.format(t.km))}</b>`, 'right', false, 'background:#eeeeea;white-space:nowrap;')}${td(`<b>${escH(fmtTempo(t.min))}</b>`, 'left', false, 'background:#eeeeea;white-space:nowrap;')}${td(`${t.dias} ${t.dias === 1 ? 'dia trabalhado' : 'dias trabalhados'}`, 'left', false, 'background:#eeeeea;')}</tr>
+</tbody></table>
+<p style="${F}font-size:13px;color:#555555;margin:14px 0 20px">A planilha completa (.xlsx) segue em anexo.</p>
+<p style="${F}font-size:14px;margin:0 0 6px">Atenciosamente,</p>
+${assin ? `<div style="border-left:3px solid #ff4a1c;padding-left:10px;margin-top:8px">${assin}</div>` : ''}
+</div>`;
+}
+/** Mesma informação em texto simples (para o link mailto e para quem colar em app sem formatação). */
+function gerarTextoEmail(regsTodos: Registro[], mes: string, a: Assinatura): string {
+  const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
+  const t = totaisMes(regs);
+  const linhas = regs.map(r => {
+    if (r.status !== 'TRABALHADO') return `${fmtDia(r.dia)}  |  ${r.status}`;
+    const kt = kmTotal(r);
+    const vis = visitasDe(r).map(v => v.motivo ? `${v.local} (${v.motivo})` : v.local).join('; ');
+    return `${fmtDia(r.dia)}  |  ${kt != null ? nf.format(kt) + ' km' : '–'}  |  ${r.horaIni || '–'}–${r.horaFim || '–'} (${fmtTempo(tempoReg(r))})${vis ? '  |  ' + vis : ''}`;
+  });
+  return [`Olá,`, ``, `Segue o Relatório Diário de Campo de ${rotuloMes(mes)}.`, ``,
+    `RESUMO`, `Dias trabalhados: ${t.dias}`, `KM rodados: ${nf.format(t.km)} km`, `Tempo trabalhado: ${fmtTempo(t.min)}`, ``,
+    `DIA A DIA`, ...linhas, ``, `A planilha completa (.xlsx) segue em anexo.`, ``, `Atenciosamente,`, ...linhasAssinatura(a)].join('\n');
+}
+
+/**
+ * PDF A4 paisagem com cabeçalho, resumo, tabela (quebra de linha nos locais e de página
+ * automática, repetindo o cabeçalho da tabela), linha de total, assinatura e "Página x de y".
+ * Usa a fonte Helvetica embutida do jsPDF; "–" vira "-" porque ela não tem esse caractere.
+ */
+function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
+  const J = (window as any).jspdf;
+  if (!J) throw new Error('Biblioteca de PDF não carregou. Conecte-se à internet e tente de novo.');
+  const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
+  const t = totaisMes(regs);
+  const doc = new J.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const W = 297, H = 210, M = 14;
+  const lim = (x: string) => x.replace(/[–—]/g, '-').replace(/→/g, '>');
+  const ACC = [255, 74, 28], INK = [26, 26, 26], MUT = [110, 110, 110], LINE = [225, 225, 225];
+  // colunas: [título, largura, alinhamento]
+  const COLS: [string, number, string][] = [['Dia', 24, 'l'], ['KM inicial', 22, 'r'], ['KM final', 22, 'r'], ['KM total', 19, 'r'], ['Início', 15, 'c'], ['Término', 16, 'c'], ['Tempo', 20, 'r'], ['Locais e motivo da visita', 0, 'l']];
+  COLS[7][1] = W - 2 * M - COLS.slice(0, 7).reduce((s, c) => s + c[1], 0);
+  let y = 0;
+
+  const cabecalho = () => {
+    doc.setFillColor(...ACC); doc.rect(0, 0, W, 3, 'F');
+    doc.setTextColor(...INK); doc.setFont('helvetica', 'bold'); doc.setFontSize(18);
+    doc.text('Relatório Diário de Campo', M, 15);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(11); doc.setTextColor(...MUT);
+    doc.text(lim(`${rotuloMes(mes)}${a.nome ? '  ·  ' + a.nome : ''}`), M, 21);
+    doc.text(`Emitido em ${new Date().toLocaleDateString('pt-BR')}`, W - M, 15, { align: 'right' });
+    y = 28;
+  };
+  const cabTabela = () => {
+    doc.setFillColor(34, 34, 34); doc.rect(M, y, W - 2 * M, 8, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(9); doc.setTextColor(255, 255, 255);
+    let x = M;
+    for (const [tt, w, al] of COLS) { const tx = al === 'r' ? x + w - 2 : al === 'c' ? x + w / 2 : x + 2; doc.text(tt, tx, y + 5.3, { align: al === 'r' ? 'right' : al === 'c' ? 'center' : 'left' }); x += w; }
+    y += 8;
+  };
+  cabecalho();
+  // caixas de resumo
+  const caixas: [string, string][] = [['Dias trabalhados', String(t.dias)], ['KM rodados', `${nf.format(t.km)} km`], ['Tempo trabalhado', fmtTempo(t.min)]];
+  if (t.outros) caixas.push(['Sem trabalho', String(t.outros)]);
+  caixas.forEach(([r, v], i) => {
+    const x = M + i * 52;
+    doc.setDrawColor(...LINE); doc.setFillColor(255, 255, 255); doc.rect(x, y, 48, 16, 'FD');
+    doc.setFillColor(...ACC); doc.rect(x, y, 48, 1.2, 'F');
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUT); doc.text(r.toUpperCase(), x + 3, y + 6);
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(14); doc.setTextColor(...INK); doc.text(v, x + 3, y + 13);
+  });
+  y += 22;
+  cabTabela();
+
+  const linhaTabela = (cel: string[], negrito: boolean, fundo: number[] | null) => {
+    doc.setFont('helvetica', negrito ? 'bold' : 'normal'); doc.setFontSize(9);
+    const partes = cel.map((c, i) => (i === 7 ? doc.splitTextToSize(lim(c), COLS[7][1] - 4) : [lim(c)]));
+    const h = Math.max(7, partes[7].length * 4 + 3);
+    if (y + h > H - 22) { doc.addPage(); cabecalho(); cabTabela(); doc.setFont('helvetica', negrito ? 'bold' : 'normal'); doc.setFontSize(9); }
+    if (fundo) { doc.setFillColor(...fundo); doc.rect(M, y, W - 2 * M, h, 'F'); }
+    doc.setDrawColor(...LINE); doc.line(M, y + h, W - M, y + h);
+    doc.setTextColor(...INK);
+    let x = M;
+    COLS.forEach(([, w, al], i) => {
+      const tx = al === 'r' ? x + w - 2 : al === 'c' ? x + w / 2 : x + 2;
+      doc.text(partes[i], tx, y + 4.8, { align: al === 'r' ? 'right' : al === 'c' ? 'center' : 'left', lineHeightFactor: 1.25 });
+      x += w;
+    });
+    y += h;
+  };
+  regs.forEach((r, i) => {
+    const z = i % 2 === 1 ? [246, 246, 244] : null;
+    if (r.status !== 'TRABALHADO') { linhaTabela([fmtDia(r.dia), '', '', '', '', '', '', r.status], false, z); return; }
+    const kt = kmTotal(r);
+    const vis = visitasDe(r).map(v => (v.motivo ? `${v.local} - ${v.motivo}` : v.local)).join('; ');
+    linhaTabela([fmtDia(r.dia), r.kmIni != null ? nf.format(r.kmIni) : '-', r.kmFim != null ? nf.format(r.kmFim) : '-', kt != null ? nf.format(kt) : '-', r.horaIni || '-', r.horaFim || '-', fmtTempo(tempoReg(r)), vis], false, z);
+  });
+  linhaTabela(['Total', '', '', nf.format(t.km), '', '', fmtTempo(t.min), `${t.dias} ${t.dias === 1 ? 'dia trabalhado' : 'dias trabalhados'}`], true, [238, 238, 234]);
+
+  // assinatura
+  const as = linhasAssinatura(a);
+  if (as.length) {
+    if (y + 26 > H - 14) { doc.addPage(); cabecalho(); }
+    y += 14;
+    doc.setDrawColor(...INK); doc.line(M, y, M + 80, y);
+    as.forEach((l, i) => { doc.setFont('helvetica', i === 0 ? 'bold' : 'normal'); doc.setFontSize(i === 0 ? 10 : 9); doc.setTextColor(...(i === 0 ? INK : MUT)); doc.text(lim(l), M, y + 5 + i * 4.5); });
+  }
+  // rodapé com numeração
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i); doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(...MUT);
+    doc.text(`Página ${i} de ${n}`, W - M, H - 8, { align: 'right' });
+    doc.text(lim(`Relatório Diário de Campo · ${rotuloMes(mes)}`), M, H - 8);
+  }
+  return doc.output('blob');
+}
+async function copiarHtml(html: string, texto: string): Promise<'html' | 'texto'> {
+  const CI = (window as any).ClipboardItem;
+  if (CI && (navigator.clipboard as any)?.write) {
+    try {
+      await (navigator.clipboard as any).write([new CI({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([texto], { type: 'text/plain' }) })]);
+      return 'html';
+    } catch (e) {}
+  }
+  await navigator.clipboard.writeText(texto);
+  return 'texto';
+}
+
 /** Dentro do Claude a página roda num quadro protegido: o download passa pela capacidade "downloads".
  *  Hospedado (GitHub Pages), usa o link de download normal do navegador. */
 let dlNs: Promise<any> | null = null;
@@ -249,11 +449,15 @@ async function baixar(blob: Blob, nome: string): Promise<void> {
 }
 /** Share Sheet do iOS com o arquivo anexado (Mail, Gmail, WhatsApp...). */
 async function compartilharArquivo(blob: Blob, nome: string, titulo: string, texto?: string): Promise<'ok' | 'cancelado' | 'indisponivel'> {
+  return compartilharArquivos([[blob, nome]], titulo, texto);
+}
+/** Vários anexos de uma vez (ex.: PDF + planilha no mesmo e-mail). */
+async function compartilharArquivos(arqs: [Blob, string][], titulo: string, texto?: string): Promise<'ok' | 'cancelado' | 'indisponivel'> {
   try {
-    const file = new File([blob], nome, { type: blob.type });
+    const files = arqs.map(([b, n]) => new File([b], n, { type: b.type }));
     const nav: any = navigator;
-    if (nav.canShare && nav.canShare({ files: [file] })) {
-      await nav.share({ files: [file], title: titulo, text: texto });
+    if (nav.canShare && nav.canShare({ files })) {
+      await nav.share({ files, title: titulo, text: texto });
       return 'ok';
     }
     return 'indisponivel';
@@ -316,6 +520,61 @@ function Dialogo({ dlg, fechar }: { dlg: Dlg; fechar: () => void }) {
   );
 }
 
+/* ===================== Campo Local com busca (combobox) ===================== */
+/**
+ * Caixa de texto com lista de sugestões: ao digitar "esp" mostra tudo que contém "esp"
+ * (sem diferenciar maiúsculas e acentos), com os que COMEÇAM pelo termo primeiro.
+ * Aceita também um nome novo, que passa a fazer parte do cadastro ao salvar.
+ */
+function LocalCombo({ id, valor, mudar, opcoes, rotulo }: { id: string; valor: string; mudar: (v: string) => void; opcoes: string[]; rotulo: string }) {
+  const [aberto, setAberto] = useState(false);
+  const [ativo, setAtivo] = useState(-1);
+  const q = semAcento(valor.trim());
+  const lista = useMemo(() => {
+    if (!q) return opcoes.slice(0, 50);
+    const comeca: string[] = [], contem: string[] = [];
+    for (const o of opcoes) { const n = semAcento(o); if (n.startsWith(q) || n.split(/[\s.]+/).some(w => w.startsWith(q))) comeca.push(o); else if (n.includes(q)) contem.push(o); }
+    return [...comeca, ...contem].slice(0, 50);
+  }, [q, opcoes]);
+  const exato = opcoes.some(o => semAcento(o) === q);
+  const escolher = (v: string) => { mudar(v); setAberto(false); setAtivo(-1); };
+  // destaca a parte digitada dentro do nome
+  const marcar = (o: string) => {
+    const i = q ? semAcento(o).indexOf(q) : -1;
+    if (i < 0) return o;
+    return <>{o.slice(0, i)}<b style={{ color: 'var(--acc)' }}>{o.slice(i, i + q.length)}</b>{o.slice(i + q.length)}</>;
+  };
+  return (
+    <div className="relative">
+      <input id={id} className="fld" role="combobox" aria-label={rotulo} aria-autocomplete="list" aria-expanded={aberto && lista.length > 0}
+        aria-controls={id + '-lista'} aria-activedescendant={ativo >= 0 ? `${id}-o${ativo}` : undefined}
+        autoComplete="off" autoCapitalize="words" value={valor} placeholder="Digite parte do nome"
+        onChange={e => { mudar(e.target.value); setAberto(true); setAtivo(-1); }}
+        onFocus={() => setAberto(true)}
+        onBlur={() => setTimeout(() => setAberto(false), 150)}
+        onKeyDown={e => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setAberto(true); setAtivo(a => Math.min(lista.length - 1, a + 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setAtivo(a => Math.max(-1, a - 1)); }
+          else if (e.key === 'Enter' && aberto && ativo >= 0) { e.preventDefault(); escolher(lista[ativo]); }
+          else if (e.key === 'Escape') setAberto(false);
+        }} />
+      {aberto && (lista.length > 0 || (q && !exato)) && (
+        <ul id={id + '-lista'} role="listbox" className="absolute z-20 left-0 right-0 mt-1 max-h-64 overflow-auto rounded-2xl shadow-xl py-1"
+          style={{ background: 'var(--bg)', border: '1.5px solid var(--line)' }}>
+          {lista.map((o, i) => (
+            <li key={o} id={`${id}-o${i}`} role="option" aria-selected={i === ativo}
+              className="px-3 py-2.5 min-h-[44px] flex items-center cursor-pointer"
+              style={{ background: i === ativo ? 'var(--card)' : undefined }}
+              onMouseDown={e => e.preventDefault()} onClick={() => escolher(o)}><span>{marcar(o)}</span></li>
+          ))}
+          {q && !exato && <li role="option" aria-selected={false} className="px-3 py-2.5 text-[0.85rem]" style={{ color: 'var(--mut)' }}
+            onMouseDown={e => e.preventDefault()} onClick={() => escolher(valor.trim())}>+ Usar "{valor.trim()}" (novo local)</li>}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 /* ===================== Aba Hoje ===================== */
 function Hoje({ db, editando, salvar, abrir, avisar, sairEdicao }: {
   db: Db; editando: Registro | null; salvar: (r: Registro, diaAntigo?: string) => void;
@@ -329,7 +588,14 @@ function Hoje({ db, editando, salvar, abrir, avisar, sairEdicao }: {
   const [kmFim, setKmFim] = useState(ini && ini.kmFim != null ? nf.format(ini.kmFim) : '');
   const [hIni, setHIni] = useState(ini ? ini.horaIni : '');
   const [hFim, setHFim] = useState(ini ? ini.horaFim : '');
-  const [locais, setLocais] = useState(ini && ini.status === 'TRABALHADO' ? ini.locais : '');
+  const VAZIA: Visita = { local: '', motivo: '' };
+  const [visitas, setVisitas] = useState<Visita[]>(() => { const v = ini ? visitasDe(ini) : []; return v.length ? v : [{ ...VAZIA }]; });
+  // opções do campo Local: cadastro (Config) + todos os locais já usados no histórico
+  const opcoesLocais = useMemo(() => unirLocais(db.config.locaisCadastro, db.registros.flatMap(r => visitasDe(r).map(v => v.local))), [db]);
+  const opcoesMotivos = useMemo(() => unirLocais(db.registros.flatMap(r => visitasDe(r).map(v => v.motivo))).slice(0, 80), [db]);
+  const mudarVisita = (i: number, campo: keyof Visita, v: string) => setVisitas(vs => vs.map((x, j) => (j === i ? { ...x, [campo]: v } : x)));
+  const novaLinha = useRef(false);
+  useEffect(() => { if (novaLinha.current) { novaLinha.current = false; document.getElementById(`f-loc-${visitas.length - 1}`)?.focus(); } }, [visitas.length]);
   const [status, setStatus] = useState<Status>(ini ? ini.status : 'TRABALHADO');
   const [tentou, setTentou] = useState(false);
 
@@ -355,12 +621,13 @@ function Hoje({ db, editando, salvar, abrir, avisar, sairEdicao }: {
       if (kf < ki) return avisar('KM Final precisa ser maior ou igual ao KM Inicial.');
     }
     const reg: Registro = trab
-      ? { dia, status, kmIni: ki, kmFim: kf, horaIni: hIni, horaFim: hFim, locais: locais.trim(), atualizado: Date.now() }
-      : { dia, status, kmIni: null, kmFim: null, horaIni: '', horaFim: '', locais: status, atualizado: Date.now() };
+      ? { dia, status, kmIni: ki, kmFim: kf, horaIni: hIni, horaFim: hFim, locais: textoDeVisitas(visitas),
+          visitas: visitas.filter(v => v.local.trim()).map(v => ({ local: v.local.trim(), motivo: v.motivo.trim() })), atualizado: Date.now() }
+      : { dia, status, kmIni: null, kmFim: null, horaIni: '', horaFim: '', locais: status, visitas: [], atualizado: Date.now() };
     const efetivar = () => {
       salvar(reg, ini && ini.dia !== dia ? ini.dia : undefined);
       if (!ini) { // prepara o próximo dia
-        setKmIni(kf != null ? nf.format(kf) : kmIni); setKmAuto(true); setKmFim(''); setHIni(''); setHFim(''); setLocais(''); setTentou(false);
+        setKmIni(kf != null ? nf.format(kf) : kmIni); setKmAuto(true); setKmFim(''); setHIni(''); setHFim(''); setVisitas([{ ...VAZIA }]); setTentou(false);
       }
     };
     if (conflito) {
@@ -425,8 +692,30 @@ function Hoje({ db, editando, salvar, abrir, avisar, sairEdicao }: {
           <div><span className="lbl" id="l-kt">KM Total</span><output aria-labelledby="l-kt" className="fld block tabular-nums" style={{ background: 'transparent' }}>{total != null ? `${nf.format(total)} km` : '–'}</output></div>
           <div><span className="lbl" id="l-tt">Tempo Trabalhado</span><output aria-labelledby="l-tt" className="fld block tabular-nums" style={{ background: 'transparent' }}>{fmtTempo(mins)}</output></div>
         </div>
-        <div><label className="lbl" htmlFor="f-loc">Locais Resumidos</label>
-          <textarea id="f-loc" className="fld" rows={3} value={locais} onChange={e => setLocais(e.target.value)} placeholder="Ex.: fazendas visitadas, abastecimentos, contatos" /></div>
+        {/* Locais Resumidos: uma linha por local visitado, com o motivo da visita */}
+        <div role="group" aria-labelledby="l-loc">
+          <div className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_44px] gap-2 items-end">
+            <span className="lbl" id="l-loc">Local</span><span className="lbl">Motivo</span><span />
+          </div>
+          <div className="space-y-2">
+            {visitas.map((v, i) => (
+              <div key={i} className="grid grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_44px] gap-2 items-center">
+                <LocalCombo id={`f-loc-${i}`} rotulo={`Local ${i + 1}`} valor={v.local} mudar={x => mudarVisita(i, 'local', x)} opcoes={opcoesLocais} />
+                <input className="fld" aria-label={`Motivo da visita ${i + 1}`} list="motivos" value={v.motivo} placeholder="Ex.: diesel"
+                  onChange={e => mudarVisita(i, 'motivo', e.target.value)} />
+                <button type="button" className="w-11 h-11 grid place-items-center rounded-full" style={{ color: 'var(--mut)' }}
+                  aria-label={`Remover local ${i + 1}`}
+                  onClick={() => setVisitas(vs => (vs.length > 1 ? vs.filter((_, j) => j !== i) : [{ ...VAZIA }]))}><Ic d={IC.lixo} size={18} /></button>
+              </div>
+            ))}
+          </div>
+          <datalist id="motivos">{opcoesMotivos.map(m => <option key={m} value={m} />)}</datalist>
+          <button type="button" className="btn mt-2" style={{ borderStyle: 'dashed' }}
+            onClick={() => { novaLinha.current = true; setVisitas(vs => [...vs, { ...VAZIA }]); }}>+ Adicionar local</button>
+          {visitas.some(v => v.local.trim()) && (
+            <p className="text-[0.8rem] mt-2" style={{ color: 'var(--mut)' }}>Na planilha: {textoDeVisitas(visitas)}</p>
+          )}
+        </div>
       </fieldset>
 
       <div className="grid gap-2">
@@ -535,15 +824,34 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
       if (r === 'indisponivel') abrir({ titulo: 'Compartilhar indisponível', texto: 'Este navegador não permite enviar arquivos pelo menu Compartilhar. Use "Baixar .xlsx" e anexe o arquivo pelo app de e-mail. No iPhone, abra o app pelo Safari ou pela Tela de Início.', acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
     });
   }
+  const assin = db.config.assinatura;
+  const nomePdf = () => nomeArquivo([mes], 'pdf');
+  /** PDF + planilha pelo menu Compartilhar (no iPhone: Mail/Gmail recebem os dois anexos). */
+  async function enviarAnexos() {
+    if (vazio()) return;
+    tentar(async () => {
+      const r = await compartilharArquivos([[gerarPdf(db.registros, mes, assin), nomePdf()], [gerarXlsx(db.registros, [mes]), nomeArquivo([mes], 'xlsx')]],
+        assunto, gerarTextoEmail(db.registros, mes, assin));
+      if (r === 'indisponivel') abrir({ titulo: 'Compartilhar indisponível', texto: 'Este navegador não permite enviar arquivos pelo menu Compartilhar. Use "Baixar PDF" e "Baixar .xlsx" e anexe pelo app de e-mail.', acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
+    });
+  }
   function email() {
     if (vazio()) return;
     const para = db.config.email;
-    const href = `mailto:${encodeURIComponent(para)}?subject=${encodeURIComponent(assunto)}&body=${encodeURIComponent(corpo)}`;
+    const mailto = (corpo: string) => `mailto:${encodeURIComponent(para)}?subject=${encodeURIComponent(assunto)}${corpo ? '&body=' + encodeURIComponent(corpo) : ''}`;
     abrir({ titulo: 'Enviar por e-mail',
-      texto: `O link de e-mail (mailto) não consegue anexar arquivos.\n\nPara mandar com o .xlsx anexado: toque em "Compartilhar com anexo" e escolha Mail ou Gmail${para ? ` — destino: ${para}` : ''}.\n\nPara só abrir o e-mail com assunto e texto prontos, use "Abrir e-mail sem anexo".`,
+      texto: `Recomendado: "PDF + planilha" anexa o relatório em PDF (tabela formatada, pronto para imprimir) e o .xlsx. Escolha Mail ou Gmail no menu${para ? ` e envie para ${para}` : ''}.\n\nPara a tabela aparecer no corpo do e-mail: "Copiar e-mail em tabela" e depois cole no e-mail.`,
       acoes: [
-        { rotulo: 'Compartilhar com anexo', tom: 'p', fazer: () => compartilhar(corpo) },
-        { rotulo: 'Abrir e-mail sem anexo', fazer: () => { window.location.href = href; } },
+        { rotulo: 'PDF + planilha anexados', tom: 'p', fazer: enviarAnexos },
+        { rotulo: 'Copiar e-mail em tabela', fazer: async () => {
+            try {
+              const tipo = await copiarHtml(gerarHtmlEmail(db.registros, mes, assin), gerarTextoEmail(db.registros, mes, assin));
+              abrir({ titulo: tipo === 'html' ? 'E-mail copiado' : 'Texto copiado',
+                texto: tipo === 'html' ? 'Abra o e-mail, toque no corpo da mensagem e escolha Colar. A tabela aparece formatada. Depois anexe a planilha, se quiser.' : 'Este navegador copiou só o texto (sem a tabela). Abra o e-mail e cole no corpo.',
+                acoes: [{ rotulo: 'Abrir e-mail', tom: 'p', fazer: () => { window.location.href = mailto(''); } }, { rotulo: 'Fechar' }] });
+            } catch (e) { avisar('Não foi possível copiar neste navegador.'); }
+          } },
+        { rotulo: 'Abrir e-mail só com texto', fazer: () => { window.location.href = mailto(gerarTextoEmail(db.registros, mes, assin)); } },
         { rotulo: 'Cancelar' },
       ] });
   }
@@ -594,12 +902,22 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
           <button className="btn" onClick={() => compartilhar()}>Compartilhar</button>
           <button className="btn" onClick={email}>Enviar por e-mail</button>
         </div>
+        <button className="btn" onClick={() => !vazio() && tentar(() => baixar(gerarPdf(db.registros, mes, assin), nomePdf()))}>Baixar PDF de {rotuloMes(mes)}</button>
         <button className="btn" disabled={!todosMeses.length} onClick={() => tentar(() => baixar(gerarXlsx(db.registros, todosMeses), nomeArquivo(todosMeses, 'xlsx')))}>Baixar .xlsx completo ({todosMeses.length} {todosMeses.length === 1 ? 'aba' : 'abas'}, uma por mês)</button>
         <div className="grid grid-cols-2 gap-2">
           <button className="btn" onClick={() => !vazio() && tentar(() => baixar(new Blob(['﻿' + gerarCsvTexto(db.registros, mes)], { type: 'text/csv;charset=utf-8' }), nomeArquivo([mes], 'csv')))}>Baixar CSV</button>
           <button className="btn" onClick={copiarCsv}>Copiar CSV</button>
         </div>
       </div>
+
+      {regsMes.length > 0 && (
+        <details className="sec">
+          <summary className="font-semibold cursor-pointer min-h-[32px]">Prévia do e-mail em tabela</summary>
+          {!assin.nome && <p className="text-[0.85rem] mt-2" style={{ color: 'var(--mut)' }}>Preencha sua assinatura em Config → Assinatura.</p>}
+          {/* HTML gerado por nós, com todos os valores escapados (escH) */}
+          <div className="scroll mt-3 rounded-xl p-3" style={{ background: '#ffffff', color: '#1a1a1a' }} dangerouslySetInnerHTML={{ __html: gerarHtmlEmail(db.registros, mes, assin) }} />
+        </details>
+      )}
 
       <section aria-labelledby="prev-t">
         <div className="flex items-end justify-between pb-2 mb-2" style={{ borderBottom: '2px solid var(--ink)' }}>
@@ -626,6 +944,23 @@ function Configuracoes({ db, setDb, abrir, avisar, pwa, nova, setNova }: {
 }) {
   const [email, setEmail] = useState(db.config.email);
   const [zap, setZap] = useState(db.config.whatsapp || '');
+  const [assin, setAssin] = useState<Assinatura>(db.config.assinatura);
+  const [colar, setColar] = useState('');
+  const arqLoc = useRef<HTMLInputElement>(null);
+  const [filtroLoc, setFiltroLoc] = useState('');
+  const salvarAssin = () => setDb(d => ({ ...d, config: { ...d.config, assinatura: { ...assin } } }));
+  const cad = db.config.locaisCadastro;
+  const cadFiltrado = filtroLoc.trim() ? cad.filter(n => semAcento(n).includes(semAcento(filtroLoc.trim()))) : cad;
+  function adicionarColados() {
+    const novos = colar.split(/\n|;/).map(x => x.trim()).filter(Boolean);
+    if (!novos.length) return;
+    const antes = cad.length;
+    setDb(d => ({ ...d, config: { ...d.config, locaisCadastro: unirLocais(d.config.locaisCadastro, novos) } }));
+    setColar(''); avisar(`${unirLocais(cad, novos).length - antes} locais adicionados.`);
+  }
+  function removerLocal(n: string) {
+    setDb(d => ({ ...d, config: { ...d.config, locaisCadastro: d.config.locaisCadastro.filter(x => x !== n) } }));
+  }
   const [verif, setVerif] = useState<'' | 'buscando' | 'ok' | 'erro'>('');
   async function verificar() {
     setVerif('buscando');
@@ -649,8 +984,8 @@ function Configuracoes({ db, setDb, abrir, avisar, pwa, nova, setNova }: {
         if (!validos.length) throw new Error();
         abrir({ titulo: 'Importar backup', texto: `${validos.length} registros válidos encontrados${lista.length > validos.length ? ` (${lista.length - validos.length} ignorados)` : ''}.\n\nMesclar mantém os atuais e substitui só os dias repetidos. Substituir tudo apaga os atuais.`,
           acoes: [
-            { rotulo: 'Mesclar', tom: 'p', fazer: () => { setDb(x => { const m = new Map(x.registros.map(r => [r.dia, r])); validos.forEach(r => m.set(r.dia, r)); return { ...x, registros: [...m.values()], config: { ...x.config, email: x.config.email || d.config?.email || '' } }; }); avisar('Backup mesclado.'); } },
-            { rotulo: 'Substituir tudo', tom: 'd', fazer: () => { setDb(x => ({ ...x, registros: validos, config: { ...x.config, email: d.config?.email || x.config.email } })); avisar('Backup restaurado.'); } },
+            { rotulo: 'Mesclar', tom: 'p', fazer: () => { setDb(x => { const m = new Map(x.registros.map(r => [r.dia, r])); validos.forEach(r => m.set(r.dia, r)); return { ...x, registros: [...m.values()], config: (() => { const c = normConfig(d.config); return { ...x.config, email: x.config.email || c.email, whatsapp: x.config.whatsapp || c.whatsapp, locaisCadastro: unirLocais(x.config.locaisCadastro, c.locaisCadastro), assinatura: x.config.assinatura.nome ? x.config.assinatura : c.assinatura }; })() }; }); avisar('Backup mesclado.'); } },
+            { rotulo: 'Substituir tudo', tom: 'd', fazer: () => { setDb(x => ({ ...x, registros: validos, config: { ...normConfig(d.config), ultimoBackup: x.config.ultimoBackup } })); avisar('Backup restaurado.'); } },
             { rotulo: 'Cancelar' },
           ] });
       } catch (e) { avisar('Arquivo inválido: não é um backup deste app.'); }
@@ -676,6 +1011,47 @@ function Configuracoes({ db, setDb, abrir, avisar, pwa, nova, setNova }: {
         <input id="c-zap" className="fld" type="tel" inputMode="tel" autoComplete="tel" value={zap} placeholder="(17) 99999-9999"
           onChange={e => setZap(e.target.value)} onBlur={() => setDb(d => ({ ...d, config: { ...d.config, whatsapp: zap.trim() } }))} />
         <p className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>Com número, o resumo já abre na conversa dessa pessoa. Sem número, o WhatsApp pede para escolher o contato.</p>
+      </section>
+
+      <section className="space-y-2" aria-labelledby="c-loc">
+        <h2 id="c-loc" className="disp text-[1.6rem]">Fazendas e locais</h2>
+        <p className="text-[0.9rem]" style={{ color: 'var(--mut)' }}>Aparecem na busca do campo Local. Locais novos digitados no dia entram aqui sozinhos ao salvar.</p>
+        <label className="lbl" htmlFor="c-colar">Adicionar vários (um por linha)</label>
+        <textarea id="c-colar" className="fld" rows={4} value={colar} onChange={e => setColar(e.target.value)} placeholder={'FAZENDA ESPERANÇA\nFAZENDA SANTA RITA\nPOSTO ...'} />
+        <div className="grid grid-cols-2 gap-2">
+          <button className="btn btn-p" onClick={adicionarColados} disabled={!colar.trim()}>Adicionar à lista</button>
+          <button className="btn" onClick={() => arqLoc.current?.click()}>Importar .txt</button>
+        </div>
+        <input ref={arqLoc} type="file" accept=".txt,.csv,text/plain" className="hidden" aria-hidden="true" tabIndex={-1}
+          onChange={e => { const f = e.target.files?.[0]; if (f) f.text().then(t => {
+            const novos = t.split(/\r?\n|;/).map(x => x.trim()).filter(Boolean);
+            const antes = db.config.locaisCadastro.length;
+            setDb(d => ({ ...d, config: { ...d.config, locaisCadastro: unirLocais(d.config.locaisCadastro, novos) } }));
+            avisar(`${unirLocais(db.config.locaisCadastro, novos).length - antes} locais importados.`);
+          }); e.target.value = ''; }} />
+        <details className="sec">
+          <summary className="font-semibold cursor-pointer min-h-[32px]">{cad.length} {cad.length === 1 ? 'local cadastrado' : 'locais cadastrados'}</summary>
+          {cad.length > 8 && <input className="fld mt-3" type="search" aria-label="Filtrar locais" placeholder="Filtrar" value={filtroLoc} onChange={e => setFiltroLoc(e.target.value)} />}
+          <ul className="mt-2">
+            {cadFiltrado.map(n => (
+              <li key={n} className="flex items-center justify-between gap-2 py-1" style={{ borderBottom: '1px solid var(--line)' }}>
+                <span>{n}</span>
+                <button className="w-11 h-11 grid place-items-center rounded-full" style={{ color: 'var(--mut)' }} aria-label={`Remover ${n}`} onClick={() => removerLocal(n)}><Ic d={IC.lixo} size={18} /></button>
+              </li>
+            ))}
+          </ul>
+        </details>
+      </section>
+
+      <section className="space-y-2" aria-labelledby="c-as">
+        <h2 id="c-as" className="disp text-[1.6rem]">Assinatura do e-mail e PDF</h2>
+        <div className="grid grid-cols-2 gap-2">
+          {([['nome', 'Nome'], ['cargo', 'Cargo'], ['empresa', 'Empresa'], ['telefone', 'Telefone'], ['email', 'E-mail']] as [keyof Assinatura, string][]).map(([k, r]) => (
+            <div key={k} className={k === 'email' ? 'col-span-2' : ''}><label className="lbl" htmlFor={'as-' + k}>{r}</label>
+              <input id={'as-' + k} className="fld" type={k === 'email' ? 'email' : k === 'telefone' ? 'tel' : 'text'} value={assin[k]}
+                onChange={e => setAssin(a => ({ ...a, [k]: e.target.value }))} onBlur={salvarAssin} /></div>
+          ))}
+        </div>
       </section>
 
       <section className="space-y-2" aria-labelledby="c-bk">
@@ -768,7 +1144,8 @@ function App() {
 
   function avisar(t: string) { setToast(t); clearTimeout(tRef.current); tRef.current = setTimeout(() => setToast(''), 3200); }
   function salvar(r: Registro, diaAntigo?: string) {
-    setDb(d => ({ ...d, registros: [...d.registros.filter(x => x.dia !== r.dia && x.dia !== diaAntigo), r] }));
+    setDb(d => ({ ...d, registros: [...d.registros.filter(x => x.dia !== r.dia && x.dia !== diaAntigo), r],
+      config: { ...d.config, locaisCadastro: unirLocais(d.config.locaisCadastro, (r.visitas || []).map(v => v.local)) } }));
     avisar(editando ? 'Alterações salvas.' : 'Registro salvo.');
     if (editando) { setEditando(null); setAba('hist'); }
   }
@@ -837,8 +1214,8 @@ addEventListener('beforeinstallprompt',e=>{e.preventDefault();window.__bip=e;});
  *    de http(s) da mesma origem, então Safari e Chrome normalmente recusam blob:. Fica como tentativa.
  * Estratégia: página = rede primeiro, cache como reserva; bibliotecas/fontes da CDN = cache primeiro.
  */
-const SW_SRC=`const C='rdc-v1';
-const PRE=['./','https://cdn.tailwindcss.com/3.4.16','https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js','https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js','https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js'];
+const SW_SRC=`const C='rdc-v4';
+const PRE=['./','https://cdn.tailwindcss.com/3.4.16','https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js','https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js','https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js','https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','https://cdn.jsdelivr.net/npm/jspdf@3.0.3/dist/jspdf.umd.min.js'];
 self.addEventListener('install',e=>{e.waitUntil(caches.open(C).then(c=>Promise.all(PRE.map(u=>c.add(new Request(u,{mode:u.startsWith('http')?'no-cors':'same-origin'})).catch(()=>{})))).then(()=>self.skipWaiting()));});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==C).map(x=>caches.delete(x)))).then(()=>self.clients.claim()));});
 self.addEventListener('fetch',e=>{const r=e.request;if(r.method!=='GET'||new URL(r.url).searchParams.has('check'))return;
@@ -856,6 +1233,7 @@ if('serviceWorker' in navigator && /^https:|^http:\/\/(localhost|127\.0\.0\.1)/.
 <script src="https://cdn.jsdelivr.net/npm/react@18.3.1/umd/react.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@3.0.3/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js"></script>
 <script>
 {

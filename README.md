@@ -20,11 +20,12 @@ O controle diário de KM e horas era feito numa planilha Excel. O app leva esse 
 ## O que ele faz
 
 - **Registro do dia:** KM inicial já vem preenchido com o último KM final; KM total e tempo trabalhado são calculados enquanto você digita (ex.: 26.804 → 26.947 e 06:47 → 13:20 = **143 km** e **6h33min**).
+- **Locais e motivo:** uma linha por local visitado, com campo de busca (digitar "esp" mostra "Fazenda Esperança") e o motivo da visita; botão **+** para mais locais. A lista de fazendas e locais é importada de um .txt em Config e cresce sozinha com os nomes novos.
 - **Status do dia:** Trabalhado, Feriado, Férias ou Não trabalhou. Dias sem trabalho desativam os campos numéricos.
 - **Validações:** KM final ≥ KM inicial; aviso quando já existe registro na data, com opção de sobrescrever.
 - **Histórico:** agrupado por mês com totais de KM, horas e dias; busca nos locais; toque para editar, deslize para excluir.
-- **Exportação:** `.xlsx` real (uma aba por mês, cabeçalho idêntico à planilha original), CSV para Excel em português e prévia na tela.
-- **Envio:** menu Compartilhar do iPhone com o arquivo anexado (Mail, Gmail, WhatsApp) e resumo do mês em texto direto no WhatsApp.
+- **Exportação:** `.xlsx` real (uma aba por mês, cabeçalho idêntico à planilha original), **PDF** em A4 paisagem com resumo, tabela e assinatura, CSV para Excel em português e prévia na tela.
+- **Envio:** e-mail com PDF + planilha anexados pelo menu Compartilhar do iPhone; corpo de e-mail em **tabela formatada** (copiar e colar no Mail/Gmail) com assinatura configurável; resumo do mês direto no WhatsApp.
 - **Offline e instalável:** funciona sem internet depois do primeiro acesso; ícone na Tela de Início.
 - **Backup:** exportar/importar JSON (mesclar ou substituir); botão de verificar atualizações.
 - **Acessibilidade:** tema claro/escuro automático, respeita o tamanho de texto do iOS (Dynamic Type), rótulos ARIA, áreas de toque de 44px.
@@ -36,6 +37,7 @@ O controle diário de KM e horas era feito numa planilha Excel. O app leva esse 
 | Interface | React 18 + TypeScript (compilado no navegador com Babel) | Um único arquivo HTML, sem etapa de build |
 | Estilo | Tailwind CSS | Layout mobile-first rápido de ajustar |
 | Planilha | SheetJS (xlsx) | Gera `.xlsx` de verdade no próprio aparelho |
+| PDF | jsPDF | Relatório pronto para imprimir, gerado no aparelho |
 | Dados | `localStorage` | Sem servidor, sem login, sem custo |
 | Offline | Service Worker (`sw.js`) | Cache do app e das bibliotecas |
 | Hospedagem | GitHub Pages | Gratuito, HTTPS (exigido para PWA) |

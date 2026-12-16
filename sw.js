@@ -9,7 +9,7 @@
  *
  * Para forçar atualização geral, mude a versão em CACHE (ex.: 'rdc-v2').
  */
-const CACHE = 'rdc-v3';
+const CACHE = 'rdc-v4';
 
 const LOCAIS = ['./', './index.html', './manifest.json', './icon-180.png', './icon-192.png', './icon-512.png'];
 const CDN = [
@@ -18,6 +18,7 @@ const CDN = [
   'https://cdn.jsdelivr.net/npm/react-dom@18.3.1/umd/react-dom.production.min.js',
   'https://cdn.jsdelivr.net/npm/@babel/standalone@7.26.10/babel.min.js',
   'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',
+  'https://cdn.jsdelivr.net/npm/jspdf@3.0.3/dist/jspdf.umd.min.js',
 ];
 
 self.addEventListener('install', (e) => {

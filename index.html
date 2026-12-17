@@ -5,7 +5,7 @@
 <title>Relatório Diário de Campo</title>
 <meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
 <!-- Versão do app: aumente a cada publicação no GitHub para o botão "Verificar atualizações" detectar -->
-<meta name="app-version" content="1.3.1">
+<meta name="app-version" content="1.3.2">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- PWA / iOS -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -272,8 +272,8 @@ const SEMANA_LONGA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira'
 /** Período do relatório: dia ("10/12/2026, quinta-feira") ou mês ("Dezembro/2026"). */
 function rotuloPeriodo(p: string) { return p.length === 10 ? `${dataBR(p)}, ${SEMANA_LONGA[dataLocal(p).getDay()]}` : rotuloMes(p); }
 function nomeArquivo(chaves: string[], ext: string) {
-  if (chaves.length === 1) { const [y, m, d] = chaves[0].split('-'); return d ? `Relatorio diario ${d}-${m}-${y.slice(2)}.${ext}` : `Relatorio diario ${m}-${y.slice(2)}.${ext}`; }
-  return `Relatorio diario completo.${ext}`;
+  if (chaves.length === 1) { const [y, m, d] = chaves[0].split('-'); return d ? `Relatorio_diario_${d}-${m}-${y.slice(2)}.${ext}` : `Relatorio_diario_${m}-${y.slice(2)}.${ext}`; }
+  return `Relatorio_diario_completo.${ext}`;
 }
 
 /**
@@ -377,7 +377,9 @@ function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
   if (!J) throw new Error('Biblioteca de PDF não carregou. Conecte-se à internet e tente de novo.');
   const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
   const t = totaisMes(regs);
-  const doc = new J.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  // compress: conteúdo compactado (binário). Sem isso o PDF é quase todo texto e alguns e-mails o enviam
+  // como "quoted-printable", trocando caracteres por "=" e corrompendo o arquivo no caminho.
+  const doc = new J.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4', compress: true });
   const W = 297, H = 210, M = 14;
   const lim = (x: string) => x.replace(/[–—]/g, '-').replace(/→/g, '>');
   const ACC = [255, 74, 28], INK = [26, 26, 26], MUT = [110, 110, 110], LINE = [225, 225, 225];

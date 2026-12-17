@@ -71,4 +71,5 @@ docs/           capturas de tela deste README
 ## Cuidados
 
 - Os dados somem se o app for removido ou o Safari for limpo: use **Config → Exportar JSON** todo mês.
+- O PDF é gerado compactado (`compress: true`): sem isso ele sai quase todo em texto e alguns servidores de e-mail o transmitem como *quoted-printable*, trocando caracteres por `=` e corrompendo o arquivo.
 - O link `mailto:` não anexa arquivos; o envio com anexo é feito pelo menu Compartilhar.

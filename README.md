@@ -21,6 +21,7 @@ O controle diário de KM e horas era feito numa planilha Excel. O app leva esse 
 
 - **Registro do dia:** KM inicial já vem preenchido com o último KM final; KM total e tempo trabalhado são calculados enquanto você digita (ex.: 26.804 → 26.947 e 06:47 → 13:20 = **143 km** e **6h33min**).
 - **Locais e motivo:** uma linha por local visitado, com campo de busca (digitar "esp" mostra "Fazenda Esperança") e o motivo da visita; botão **+** para mais locais. A lista de fazendas e locais é importada de um .txt em Config e cresce sozinha com os nomes novos.
+- **Separação automática:** se local e descrição forem digitados juntos no campo Local ("visita Faz. Ipiranga pegando bomba de graxa"), o app reconhece o local cadastrado e move o resto para Motivo. Registros antigos em texto livre são convertidos do mesmo jeito.
 - **Status do dia:** Trabalhado, Feriado, Férias ou Não trabalhou. Dias sem trabalho desativam os campos numéricos.
 - **Validações:** KM final ≥ KM inicial; aviso quando já existe registro na data, com opção de sobrescrever.
 - **Histórico:** agrupado por mês com totais de KM, horas e dias; busca nos locais; toque para editar, deslize para excluir.

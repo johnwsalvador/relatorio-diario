@@ -5,7 +5,7 @@
 <title>Relatório Diário de Campo</title>
 <meta name="claude:search" content="Aplicativo móvel para registrar diariamente a quilometragem e as horas de trabalho de campo, com histórico por mês. Formulário com cálculo automático de km rodados e tempo trabalhado, exportação para planilha Excel e CSV, e backup em JSON. Visual em preto e branco com destaque vermelho-alaranjado, barra de abas inferior no estilo iPhone. Também chamado de diário de bordo, controle de km ou relatório de quilometragem.">
 <!-- Versão do app: aumente a cada publicação no GitHub para o botão "Verificar atualizações" detectar -->
-<meta name="app-version" content="1.3.2">
+<meta name="app-version" content="1.4.0">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <!-- PWA / iOS -->
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -270,7 +270,31 @@ function nomeAba(chave: string) { const [y, m] = chave.split('-'); return `Relat
 function dataBR(iso: string) { return `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`; }
 const SEMANA_LONGA = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
 /** Período do relatório: dia ("10/12/2026, quinta-feira") ou mês ("Dezembro/2026"). */
-function rotuloPeriodo(p: string) { return p.length === 10 ? `${dataBR(p)}, ${SEMANA_LONGA[dataLocal(p).getDay()]}` : rotuloMes(p); }
+/** Período: "yyyy-mm" (mês), "yyyy-mm-dd" (um dia) ou lista de dias avulsos. */
+type Periodo = string | string[];
+function filtrarPer(regs: Registro[], p: Periodo): Registro[] { return Array.isArray(p) ? regs.filter(r => p.includes(r.dia)) : regs.filter(r => r.dia.startsWith(p)); }
+/** Dia único do período (um dia, ou dias avulsos com só 1 dia marcado). */
+function diaUnico(p: Periodo): string | null { return Array.isArray(p) ? (p.length === 1 ? p[0] : null) : p.length === 10 ? p : null; }
+function rotuloPeriodo(p: Periodo): string {
+  const d1 = diaUnico(p);
+  if (d1) return `${dataBR(d1)}, ${SEMANA_LONGA[dataLocal(d1).getDay()]}`;
+  if (!Array.isArray(p)) return rotuloMes(p);
+  const ds = [...p].sort();
+  if (!ds.length) return 'Nenhum dia';
+  // mesmo mês: "Dias 01, 03 e 10/12/2026"; meses diferentes: "Dias 28/11, 02/12 e 05/12/2026"
+  const mesmo = ds.every(d => d.slice(0, 7) === ds[0].slice(0, 7));
+  const parte = ds.map(d => (mesmo ? d.slice(8) : `${d.slice(8)}/${d.slice(5, 7)}`));
+  const lista = parte.length > 1 ? parte.slice(0, -1).join(', ') + ' e ' + parte[parte.length - 1] : parte[0];
+  return `Dias ${lista}${mesmo ? `/${ds[0].slice(5, 7)}` : ''}/${ds[0].slice(0, 4)}`;
+}
+function nomeArquivoPer(p: Periodo, ext: string) {
+  if (!Array.isArray(p)) return nomeArquivo([p], ext);
+  const d1 = diaUnico(p); if (d1) return nomeArquivo([d1], ext);
+  const ds = [...p].sort();
+  if (!ds.length) return `Relatorio_diario.${ext}`;
+  const mesmo = ds.every(d => d.slice(0, 7) === ds[0].slice(0, 7));
+  return mesmo && ds.length <= 8 ? `Relatorio_diario_dias_${ds.map(d => d.slice(8)).join('_')}-${ds[0].slice(5, 7)}-${ds[0].slice(2, 4)}.${ext}` : `Relatorio_diario_${ds.length}_dias.${ext}`;
+}
 function nomeArquivo(chaves: string[], ext: string) {
   if (chaves.length === 1) { const [y, m, d] = chaves[0].split('-'); return d ? `Relatorio_diario_${d}-${m}-${y.slice(2)}.${ext}` : `Relatorio_diario_${m}-${y.slice(2)}.${ext}`; }
   return `Relatorio_diario_completo.${ext}`;
@@ -302,10 +326,10 @@ function gerarXlsx(regs: Registro[], chaves: string[]): Blob {
   const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
   return new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 }
-function gerarCsvTexto(regs: Registro[], chave: string): string {
+function gerarCsvTexto(regs: Registro[], chave: Periodo): string {
   const esc = (v: any) => { const s = String(v); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
   const fmtN = (v: any) => (typeof v === 'number' ? nf.format(v) : v);
-  const linhas = ordenar(regs.filter(r => r.dia.startsWith(chave))).map(r => linhaPlanilha(r).map(fmtN));
+  const linhas = ordenar(filtrarPer(regs, chave)).map(r => linhaPlanilha(r).map(fmtN));
   // ponto e vírgula: separador que o Excel em português abre direto em colunas
   return [CABECALHO, ...linhas].map(l => l.map(esc).join(';')).join('\r\n');
 }
@@ -322,8 +346,8 @@ function linhasAssinatura(a: Assinatura): string[] { return [a.nome, [a.cargo, a
  * Corpo de e-mail em HTML com estilos inline e tabelas (o formato que Gmail, Apple Mail e Outlook
  * exibem igual). Vai para a área de transferência; o usuário cola no corpo do e-mail.
  */
-function gerarHtmlEmail(regsTodos: Registro[], mes: string, a: Assinatura): string {
-  const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
+function gerarHtmlEmail(regsTodos: Registro[], mes: Periodo, a: Assinatura): string {
+  const regs = ordenar(filtrarPer(regsTodos, mes));
   const t = totaisMes(regs);
   const F = "font-family:Arial,Helvetica,sans-serif;";
   const th = (x: string, al = 'left') => `<th style="${F}font-size:12px;font-weight:bold;color:#ffffff;background:#222222;padding:8px 10px;text-align:${al};white-space:nowrap;border:1px solid #222222">${x}</th>`;
@@ -353,8 +377,8 @@ ${assin ? `<div style="border-left:3px solid #ff4a1c;padding-left:10px;margin-to
 </div>`;
 }
 /** Mesma informação em texto simples (para o link mailto e para quem colar em app sem formatação). */
-function gerarTextoEmail(regsTodos: Registro[], mes: string, a: Assinatura): string {
-  const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
+function gerarTextoEmail(regsTodos: Registro[], mes: Periodo, a: Assinatura): string {
+  const regs = ordenar(filtrarPer(regsTodos, mes));
   const t = totaisMes(regs);
   const linhas = regs.map(r => {
     if (r.status !== 'TRABALHADO') return `${fmtDia(r.dia)}  |  ${r.status}`;
@@ -372,10 +396,10 @@ function gerarTextoEmail(regsTodos: Registro[], mes: string, a: Assinatura): str
  * automática, repetindo o cabeçalho da tabela), linha de total, assinatura e "Página x de y".
  * Usa a fonte Helvetica embutida do jsPDF; "–" vira "-" porque ela não tem esse caractere.
  */
-function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
+function gerarPdf(regsTodos: Registro[], mes: Periodo, a: Assinatura): Blob {
   const J = (window as any).jspdf;
   if (!J) throw new Error('Biblioteca de PDF não carregou. Conecte-se à internet e tente de novo.');
-  const regs = ordenar(regsTodos.filter(r => r.dia.startsWith(mes)));
+  const regs = ordenar(filtrarPer(regsTodos, mes));
   const t = totaisMes(regs);
   // compress: conteúdo compactado (binário). Sem isso o PDF é quase todo texto e alguns e-mails o enviam
   // como "quoted-printable", trocando caracteres por "=" e corrompendo o arquivo no caminho.
@@ -406,7 +430,7 @@ function gerarPdf(regsTodos: Registro[], mes: string, a: Assinatura): Blob {
   };
   cabecalho();
   // caixas de resumo
-  const umDia = mes.length === 10 && regs.length === 1 ? regs[0] : null;
+  const umDia = diaUnico(mes) && regs.length === 1 ? regs[0] : null;
   const caixas: [string, string][] = umDia
     ? (umDia.status !== 'TRABALHADO' ? [['Situação', umDia.status]]
       : [['KM rodados', `${nf.format(t.km)} km`], ['Hodômetro', `${umDia.kmIni != null ? nf.format(umDia.kmIni) : '-'} > ${umDia.kmFim != null ? nf.format(umDia.kmFim) : '-'}`],
@@ -905,20 +929,24 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
   const meses = useMemo(() => { const s = new Set(db.registros.map(r => r.dia.slice(0, 7))); s.add(hojeISO().slice(0, 7)); return [...s].sort().reverse(); }, [db]);
   const ultimoDia = useMemo(() => [...db.registros].sort((a, b) => b.dia.localeCompare(a.dia))[0]?.dia || hojeISO(), [db]);
   // período do envio: um dia (yyyy-mm-dd) ou o mês inteiro (yyyy-mm). Os geradores filtram por "começa com".
-  const [modo, setModo] = useState<'dia' | 'mes'>('mes');
+  const [modo, setModo] = useState<'dia' | 'avulsos' | 'mes'>('mes');
   const [mes, setMes] = useState(hojeISO().slice(0, 7));
   const [dia, setDia] = useState(ultimoDia);
-  const per = modo === 'dia' ? dia : mes;
+  const [marcados, setMarcados] = useState<string[]>([]);
+  const per: Periodo = modo === 'dia' ? dia : modo === 'mes' ? mes : marcados;
   const rot = rotuloPeriodo(per);
-  const regsPer = ordenar(db.registros.filter(r => r.dia.startsWith(per)));
+  const regsPer = ordenar(filtrarPer(db.registros, per));
+  const diasDoMes = ordenar(db.registros.filter(r => r.dia.startsWith(mes)));
+  const alternar = (d: string) => setMarcados(m => (m.includes(d) ? m.filter(x => x !== d) : [...m, d].sort()));
+  const xlsxPer = () => gerarXlsx(regsPer, [...new Set(regsPer.map(r => r.dia.slice(0, 7)))].sort());
   const tot = totaisMes(regsPer);
   const todosMeses = [...new Set(db.registros.map(r => r.dia.slice(0, 7)))].sort();
-  const assunto = modo === 'dia' ? `Relatório Diário ${dataBR(dia)}` : `Relatório Diário ${mes.slice(5)}/${mes.slice(0, 4)}`;
+  const assunto = modo === 'dia' ? `Relatório Diário ${dataBR(dia)}` : modo === 'mes' ? `Relatório Diário ${mes.slice(5)}/${mes.slice(0, 4)}` : `Relatório Diário ${rot}`;
   const assin = db.config.assinatura;
-  const nPdf = nomeArquivo([per], 'pdf'), nXlsx = nomeArquivo([per], 'xlsx');
+  const nPdf = nomeArquivoPer(per, 'pdf'), nXlsx = nomeArquivoPer(per, 'xlsx');
 
   const tentar = async (fn: () => any) => { try { await fn(); } catch (e: any) { avisar(e.message || 'Falha ao gerar o arquivo.'); } };
-  const vazio = () => { if (!regsPer.length) { avisar(modo === 'dia' ? `Sem registro em ${dataBR(dia)}.` : `Sem registros em ${rot}.`); return true; } return false; };
+  const vazio = () => { if (!regsPer.length) { avisar(modo === 'dia' ? `Sem registro em ${dataBR(dia)}.` : modo === 'avulsos' ? 'Marque pelo menos um dia na barra.' : `Sem registros em ${rot}.`); return true; } return false; };
   const semShare = (oQue: string) => abrir({ titulo: 'Compartilhar indisponível',
     texto: `Este navegador não abre o menu Compartilhar com arquivos. ${oQue} foi baixado: anexe pelo app de e-mail ou WhatsApp. No iPhone, abra o app pelo ícone da Tela de Início ou pelo Safari.`, acoes: [{ rotulo: 'Entendi', tom: 'p' }] });
 
@@ -928,8 +956,8 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
     if (r === 'indisponivel') { await baixar(arqs[0][0], arqs[0][1]); semShare(arqs[0][1]); }
   }
   const enviarPdf = () => { if (!vazio()) tentar(() => enviar([[gerarPdf(db.registros, per, assin), nPdf]])); };
-  const enviarXlsx = () => { if (!vazio()) tentar(() => enviar([[gerarXlsx(db.registros, [per]), nXlsx]])); };
-  const enviarAnexos = () => { if (!vazio()) tentar(() => enviar([[gerarPdf(db.registros, per, assin), nPdf], [gerarXlsx(db.registros, [per]), nXlsx]], gerarTextoEmail(db.registros, per, assin))); };
+  const enviarXlsx = () => { if (!vazio()) tentar(() => enviar([[xlsxPer(), nXlsx]])); };
+  const enviarAnexos = () => { if (!vazio()) tentar(() => enviar([[gerarPdf(db.registros, per, assin), nPdf], [xlsxPer(), nXlsx]], gerarTextoEmail(db.registros, per, assin))); };
 
   function email() {
     if (vazio()) return;
@@ -986,24 +1014,50 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
   return (
     <div className="space-y-5">
       {/* 1. período */}
-      <div role="radiogroup" aria-label="Período do relatório" className="grid grid-cols-2 gap-1 p-1 rounded-2xl" style={{ background: 'var(--card)' }}>
-        {([['dia', 'Um dia'], ['mes', 'Mês completo']] as ['dia' | 'mes', string][]).map(([k, r]) => (
+      <div role="radiogroup" aria-label="Período do relatório" className="grid grid-cols-3 gap-1 p-1 rounded-2xl" style={{ background: 'var(--card)' }}>
+        {([['dia', 'Um dia'], ['avulsos', 'Dias avulsos'], ['mes', 'Mês completo']] as ['dia' | 'avulsos' | 'mes', string][]).map(([k, r]) => (
           <button key={k} role="radio" aria-checked={modo === k} onClick={() => setModo(k)}
-            className="min-h-[44px] rounded-xl font-semibold"
+            className="min-h-[44px] rounded-xl font-semibold text-[0.9rem] leading-tight px-1"
             style={modo === k ? { background: 'var(--bg)', color: 'var(--ink)', boxShadow: '0 1px 3px rgba(0,0,0,.15)' } : { color: 'var(--mut)' }}>{r}</button>
         ))}
       </div>
       {modo === 'dia' ? (
         <div><label className="lbl" htmlFor="e-dia">Dia do relatório</label>
           <input id="e-dia" className="fld" type="date" value={dia} onChange={e => setDia(e.target.value || ultimoDia)} /></div>
+      ) : modo === 'avulsos' ? (
+        <div className="space-y-2">
+          <div className="flex items-end gap-2">
+            <div className="flex-1"><label className="lbl" htmlFor="e-mes-av">Mês</label>
+              <select id="e-mes-av" className="fld" value={mes} onChange={e => setMes(e.target.value)}>{meses.map(k => <option key={k} value={k}>{rotuloMes(k)}</option>)}</select></div>
+            <button className="btn px-3" style={{ width: 'auto', flex: 'none' }} onClick={() => setMarcados(m => [...new Set([...m, ...diasDoMes.map(r => r.dia)])].sort())} disabled={!diasDoMes.length}>Todos</button>
+            <button className="btn px-3" style={{ width: 'auto', flex: 'none' }} onClick={() => setMarcados([])} disabled={!marcados.length}>Limpar</button>
+          </div>
+          <span className="lbl" id="l-barra">Toque nos dias para marcar</span>
+          {/* barra rolável de dias com registro no mês */}
+          <div role="group" aria-labelledby="l-barra" className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1" style={{ scrollSnapType: 'x proximity' }}>
+            {diasDoMes.length ? diasDoMes.map(r => {
+              const on = marcados.includes(r.dia), kt = kmTotal(r);
+              return (
+                <button key={r.dia} aria-pressed={on} onClick={() => alternar(r.dia)}
+                  className="shrink-0 w-[4.4rem] rounded-2xl py-2 text-center"
+                  style={{ scrollSnapAlign: 'start', background: on ? 'var(--acc)' : 'var(--card)', color: on ? '#fff' : 'var(--ink)', border: `1.5px solid ${on ? 'var(--acc)' : 'var(--line)'}` }}>
+                  <span className="block text-[0.72rem] font-semibold" style={{ opacity: .8 }}>{SEMANA[dataLocal(r.dia).getDay()]}</span>
+                  <span className="block disp text-[1.6rem]">{r.dia.slice(8)}</span>
+                  <span className="block text-[0.7rem] tabular-nums" style={{ opacity: .85 }}>{r.status === 'TRABALHADO' ? (kt != null ? `${nf.format(kt)} km` : '–') : r.status.slice(0, 7)}</span>
+                </button>
+              );
+            }) : <p className="text-[0.9rem]" style={{ color: 'var(--mut)' }}>Sem registros em {rotuloMes(mes)}.</p>}
+          </div>
+          {marcados.some(d => !d.startsWith(mes)) && <p className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>Também marcados em outros meses: {marcados.filter(d => !d.startsWith(mes)).map(d => `${d.slice(8)}/${d.slice(5, 7)}`).join(', ')}</p>}
+        </div>
       ) : (
         <div><label className="lbl" htmlFor="e-mes">Mês do relatório</label>
           <select id="e-mes" className="fld" value={mes} onChange={e => setMes(e.target.value)}>{meses.map(k => <option key={k} value={k}>{rotuloMes(k)}</option>)}</select></div>
       )}
       <p role="status" className="text-[0.9rem] -mt-2" style={{ color: 'var(--mut)' }}>
         {regsPer.length
-          ? <><b style={{ color: 'var(--ink)' }}>{rot}</b> · {modo === 'mes' ? `${tot.dias} ${tot.dias === 1 ? 'dia' : 'dias'} · ` : ''}{nf.format(tot.km)} km · {fmtTempo(tot.min)}</>
-          : (modo === 'dia' ? `Nenhum registro em ${dataBR(dia)}.` : `Nenhum registro em ${rot}.`)}
+          ? <><b style={{ color: 'var(--ink)' }}>{rot}</b> · {modo !== 'dia' && regsPer.length > 1 ? `${tot.dias} ${tot.dias === 1 ? 'dia' : 'dias'} · ` : ''}{nf.format(tot.km)} km · {fmtTempo(tot.min)}</>
+          : (modo === 'dia' ? `Nenhum registro em ${dataBR(dia)}.` : modo === 'avulsos' ? 'Nenhum dia marcado.' : `Nenhum registro em ${rot}.`)}
       </p>
 
       {/* 2. enviar */}
@@ -1017,14 +1071,14 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
         </div>
         <div className="grid grid-cols-2 gap-2">
           <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(gerarPdf(db.registros, per, assin), nPdf))}>Baixar PDF</button>
-          <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(gerarXlsx(db.registros, [per]), nXlsx))}>Baixar .xlsx</button>
+          <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(xlsxPer(), nXlsx))}>Baixar .xlsx</button>
         </div>
         <details className="sec">
           <summary className="font-semibold cursor-pointer min-h-[32px]">Mais opções</summary>
           <div className="grid gap-2 mt-3">
             <button className="btn" onClick={enviarXlsx} disabled={!regsPer.length}>Compartilhar planilha .xlsx</button>
             <div className="grid grid-cols-2 gap-2">
-              <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(new Blob(['﻿' + gerarCsvTexto(db.registros, per)], { type: 'text/csv;charset=utf-8' }), nomeArquivo([per], 'csv')))}>Baixar CSV</button>
+              <button className="btn" disabled={!regsPer.length} onClick={() => !vazio() && tentar(() => baixar(new Blob(['﻿' + gerarCsvTexto(db.registros, per)], { type: 'text/csv;charset=utf-8' }), nomeArquivoPer(per, 'csv')))}>Baixar CSV</button>
               <button className="btn" onClick={copiarCsv} disabled={!regsPer.length}>Copiar CSV</button>
             </div>
             <button className="btn" disabled={!todosMeses.length} onClick={() => tentar(() => baixar(gerarXlsx(db.registros, todosMeses), nomeArquivo(todosMeses, 'xlsx')))}>Planilha do ano todo ({todosMeses.length} {todosMeses.length === 1 ? 'aba' : 'abas'}, uma por mês)</button>
@@ -1043,7 +1097,7 @@ function Exportar({ db, abrir, avisar }: { db: Db; abrir: (d: Dlg) => void; avis
 
       <section aria-labelledby="prev-t">
         <div className="flex items-end justify-between pb-2 mb-2" style={{ borderBottom: '2px solid var(--ink)' }}>
-          <h2 id="prev-t" className="disp text-[1.6rem]">{nomeAba(per)}</h2>
+          <h2 id="prev-t" className="disp text-[1.6rem]">{nomeAba((regsPer[0]?.dia || mes).slice(0, 7))}</h2>
           <span className="text-[0.8rem]" style={{ color: 'var(--mut)' }}>{regsPer.length} {regsPer.length === 1 ? 'linha' : 'linhas'}</span>
         </div>
         {regsPer.length ? (
